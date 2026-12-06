@@ -341,6 +341,62 @@
   }
 }
 
+@keyframes creditGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes creditFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes glowPulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.75;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes borderBeamRotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes livePulseRing {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
 .anim-hero-pan {
   animation: heroPan 22s ease-in-out infinite;
   will-change: transform;
@@ -364,6 +420,89 @@
 .anim-shimmer-sweep {
   animation: shimmerSweep 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
   will-change: transform;
+}
+
+.anim-credit-gradient {
+  background-size: 250% 100%;
+  animation: creditGradientFlow 3.8s ease-in-out infinite;
+}
+
+.anim-credit-float {
+  animation: creditFloat 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes textPulseSubtle {
+  0%, 100% {
+    opacity: 0.9;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -1.2px, 0);
+  }
+}
+
+@keyframes textShineSubtle {
+  0% {
+    background-position: 150% 50%;
+  }
+  100% {
+    background-position: -150% 50%;
+  }
+}
+
+.anim-text-subtle {
+  animation: textPulseSubtle 3s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.anim-text-shine {
+  background: linear-gradient(
+    110deg,
+    #081C38 0%,
+    #081C38 35%,
+    #1B5EA8 50%,
+    #0284C7 58%,
+    #081C38 72%,
+    #081C38 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: textShineSubtle 4.5s ease-in-out infinite;
+}
+
+.dark .anim-text-shine {
+  background: linear-gradient(
+    110deg,
+    #E2E8F0 0%,
+    #E2E8F0 35%,
+    #38BDF8 50%,
+    #BAE6FD 58%,
+    #E2E8F0 72%,
+    #E2E8F0 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: textShineSubtle 4.5s ease-in-out infinite;
+}
+
+.anim-glow-pulse {
+  animation: glowPulse 4.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.anim-border-beam {
+  animation: borderBeamRotate 6s linear infinite;
+  will-change: transform;
+}
+
+.anim-live-ring {
+  animation: livePulseRing 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .anim-orbit-spin {

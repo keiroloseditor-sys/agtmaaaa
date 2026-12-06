@@ -34,6 +34,7 @@ import { ActionToastProvider, useActionToast } from './components/ActionToast';
 import { AttendanceView } from './components/AttendanceView';
 import { BrandMark } from './components/BrandMark';
 import { DashboardView } from './components/DashboardView';
+import { DeveloperSignature } from './components/DeveloperSignature';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MembersView } from './components/MembersView';
 import { ServantLoginGate } from './components/ServantLoginGate';
@@ -1166,6 +1167,11 @@ function MainApp() {
             )}
           </div>
         </main>
+
+        {/* Developer Footer Credit */}
+        <footer className="no-print px-3 sm:px-5 lg:px-7 pb-5 max-w-[1380px] w-full mx-auto">
+          <DeveloperSignature />
+        </footer>
       </div>
 
       {/* Quick Search Youth Modal */}

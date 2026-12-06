@@ -24,6 +24,7 @@ import { sha256Hex } from '../lib/utils';
 import { DEFAULT_PASSCODE } from '../services/churchService';
 import { Church } from '../types';
 import { BrandMark } from './BrandMark';
+import { DeveloperSignature } from './DeveloperSignature';
 
 interface ServantLoginGateProps {
   user: User | null;
@@ -960,13 +961,16 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
           </div>
         </main>
 
-        {/* Quiet Footer */}
+        {/* Quiet Footer + Developer Credit */}
         <footer
-          className="anim-fade-in flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 pt-1 px-1"
+          className="anim-fade-in space-y-2.5 pt-1"
           style={{ animationDelay: '220ms' }}
         >
-          <span>كنيسة الملاك روفائيل · بوابة الخدام</span>
-          <span>متابعة الحضور والافتقاد</span>
+          <DeveloperSignature />
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 px-1">
+            <span>كنيسة الملاك روفائيل · بوابة الخدام</span>
+            <span>متابعة الحضور والافتقاد</span>
+          </div>
         </footer>
       </div>
     </div>
