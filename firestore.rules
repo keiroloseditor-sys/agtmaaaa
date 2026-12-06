@@ -1,0 +1,445 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isBootstrappedAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'keiroloseditor@gmail.com';
+    }
+
+    function isPreAuthorizedCoServant() {
+      return isEmailVerified() && request.auth.token.email in [
+        'keiroloseditor@gmail.com',
+        'minaadlyadly123@gmail.com',
+        'minaadlyadly123@gimal.com'
+      ];
+    }
+
+    function isValidEmailList(arr) {
+      return arr is list && arr.size() >= 1 && arr.size() <= 20 && arr[0] is string && arr[0].size() >= 3 && arr[0].size() <= 160;
+    }
+
+    function isValidGroupsList(arr) {
+      return arr is list && arr.size() >= 1 && arr.size() <= 20 && arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 60;
+    }
+
+    function isChurchMemberData(data) {
+      return isEmailVerified() && (
+        data.ownerId == request.auth.uid ||
+        request.auth.token.email in data.servantEmails ||
+        isBootstrappedAdmin() ||
+        isPreAuthorizedCoServant()
+      );
+    }
+
+    function getChurch(churchId) {
+      return get(/databases/$(database)/documents/churches/$(churchId));
+    }
+
+    function isParentChurchServant(churchId) {
+      return exists(/databases/$(database)/documents/churches/$(churchId)) &&
+        isChurchMemberData(getChurch(churchId).data);
+    }
+
+    function isParentChurchOwner(churchId) {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/churches/$(churchId)) &&
+        (getChurch(churchId).data.ownerId == request.auth.uid || isBootstrappedAdmin());
+    }
+
+    function isSessionOpen(churchId, sessionId) {
+      return exists(/databases/$(database)/documents/churches/$(churchId)/sessions/$(sessionId)) &&
+        get(/databases/$(database)/documents/churches/$(churchId)/sessions/$(sessionId)).data.status == 'open';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidChurch(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerEmail', 'churchName', 'meetingName', 'meetingDay',
+          'leadServantName', 'passcodeHash', 'requirePasscode', 'autoLockMinutes',
+          'absenceAlertThreshold', 'groups', 'servantEmails', 'whatsappTemplate',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'ownerEmail', 'churchName', 'meetingName', 'meetingDay',
+          'leadServantName', 'passcodeHash', 'requirePasscode', 'autoLockMinutes',
+          'absenceAlertThreshold', 'groups', 'servantEmails', 'whatsappTemplate',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160 &&
+        data.churchName is string && data.churchName.size() >= 1 && data.churchName.size() <= 120 &&
+        data.meetingName is string && data.meetingName.size() >= 1 && data.meetingName.size() <= 120 &&
+        data.meetingDay is string && data.meetingDay.size() >= 1 && data.meetingDay.size() <= 40 &&
+        data.leadServantName is string && data.leadServantName.size() >= 1 && data.leadServantName.size() <= 100 &&
+        data.passcodeHash is string && data.passcodeHash.size() == 64 && data.passcodeHash.matches('^[a-f0-9]{64}$') &&
+        data.requirePasscode is bool &&
+        data.autoLockMinutes is number && data.autoLockMinutes >= 0 && data.autoLockMinutes <= 120 &&
+        data.absenceAlertThreshold is number && data.absenceAlertThreshold >= 1 && data.absenceAlertThreshold <= 10 &&
+        isValidGroupsList(data.groups) &&
+        isValidEmailList(data.servantEmails) &&
+        data.whatsappTemplate is string && data.whatsappTemplate.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'ownerId', 'servantEmails', 'fullName', 'gender', 'memberCode',
+          'phone', 'birthDate', 'group', 'address', 'confessionFather',
+          'assignedServant', 'notes', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'servantEmails', 'fullName', 'gender', 'memberCode',
+          'phone', 'birthDate', 'group', 'address', 'confessionFather',
+          'assignedServant', 'notes', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidEmailList(data.servantEmails) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.gender in ['male', 'female'] &&
+        data.memberCode is string && data.memberCode.size() >= 2 && data.memberCode.size() <= 24 && data.memberCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.phone is string && data.phone.size() <= 30 &&
+        data.birthDate is string && data.birthDate.size() <= 20 &&
+        data.group is string && data.group.size() >= 1 && data.group.size() <= 60 &&
+        data.address is string && data.address.size() <= 160 &&
+        data.confessionFather is string && data.confessionFather.size() <= 100 &&
+        data.assignedServant is string && data.assignedServant.size() <= 100 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'servantEmails', 'title', 'date', 'speaker', 'topic',
+          'notes', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'servantEmails', 'title', 'date', 'speaker', 'topic',
+          'notes', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidEmailList(data.servantEmails) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.speaker is string && data.speaker.size() <= 100 &&
+        data.topic is string && data.topic.size() <= 200 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.status in ['open', 'closed'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'servantEmails', 'sessionId', 'memberId', 'memberName',
+          'memberGender', 'status', 'note', 'recordedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'servantEmails', 'sessionId', 'memberId', 'memberName',
+          'memberGender', 'status', 'note', 'recordedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidEmailList(data.servantEmails) &&
+        isValidId(data.sessionId) &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.memberGender in ['male', 'female'] &&
+        data.status in ['present', 'absent', 'excused'] &&
+        data.note is string && data.note.size() <= 300 &&
+        isValidId(data.recordedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVisitation(data) {
+      return data.keys().hasAll([
+          'ownerId', 'servantEmails', 'memberId', 'memberName', 'type',
+          'outcome', 'servantName', 'visitDate', 'notes', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'servantEmails', 'memberId', 'memberName', 'type',
+          'outcome', 'servantName', 'visitDate', 'notes', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidEmailList(data.servantEmails) &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.type in ['call', 'visit', 'whatsapp', 'prayer'] &&
+        data.outcome in ['reached', 'no_answer', 'needs_followup', 'resolved'] &&
+        data.servantName is string && data.servantName.size() >= 1 && data.servantName.size() <= 100 &&
+        data.visitDate is string && data.visitDate.size() == 10 && data.visitDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.notes is string && data.notes.size() <= 500 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /churches/{churchId} {
+      allow get: if isValidId(churchId) && isChurchMemberData(existing());
+      allow list: if isEmailVerified() && (
+        existing().ownerId == request.auth.uid ||
+        request.auth.token.email in existing().servantEmails ||
+        isBootstrappedAdmin() ||
+        isPreAuthorizedCoServant()
+      );
+      allow create: if isValidId(churchId) &&
+        isEmailVerified() &&
+        isValidChurch(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().ownerEmail == request.auth.token.email &&
+        request.auth.token.email in incoming().servantEmails &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(churchId) &&
+        isEmailVerified() &&
+        isValidChurch(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().ownerEmail == existing().ownerEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (existing().ownerId == request.auth.uid || isBootstrappedAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'churchName', 'meetingName', 'meetingDay', 'leadServantName',
+              'passcodeHash', 'requirePasscode', 'autoLockMinutes',
+              'absenceAlertThreshold', 'groups', 'servantEmails',
+              'whatsappTemplate', 'updatedAt'
+            ])
+          ) ||
+          (
+            (request.auth.token.email in existing().servantEmails || isPreAuthorizedCoServant()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'churchName', 'meetingName', 'meetingDay', 'leadServantName',
+              'absenceAlertThreshold', 'groups', 'whatsappTemplate', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(churchId) &&
+        isEmailVerified() &&
+        (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+
+      match /members/{memberId} {
+        allow get: if isValidId(churchId) && isValidId(memberId) && isParentChurchServant(churchId);
+        allow list: if isEmailVerified() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.token.email in existing().servantEmails ||
+          isBootstrappedAdmin() ||
+          isPreAuthorizedCoServant()
+        );
+        allow create: if isValidId(churchId) &&
+          isValidId(memberId) &&
+          isEmailVerified() &&
+          isValidMember(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          incoming().ownerId == getChurch(churchId).data.ownerId;
+        allow update: if isValidId(churchId) &&
+          isValidId(memberId) &&
+          isEmailVerified() &&
+          isValidMember(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          (
+            (
+              isParentChurchOwner(churchId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'servantEmails', 'fullName', 'gender', 'memberCode', 'phone',
+                'birthDate', 'group', 'address', 'confessionFather',
+                'assignedServant', 'notes', 'active', 'updatedAt'
+              ])
+            ) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'gender', 'memberCode', 'phone', 'birthDate',
+                'group', 'address', 'confessionFather', 'assignedServant',
+                'notes', 'active', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(churchId) &&
+          isValidId(memberId) &&
+          isParentChurchServant(churchId);
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isValidId(churchId) && isValidId(sessionId) && isParentChurchServant(churchId);
+        allow list: if isEmailVerified() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.token.email in existing().servantEmails ||
+          isBootstrappedAdmin() ||
+          isPreAuthorizedCoServant()
+        );
+        allow create: if isValidId(churchId) &&
+          isValidId(sessionId) &&
+          isEmailVerified() &&
+          isValidSession(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          incoming().ownerId == getChurch(churchId).data.ownerId;
+        allow update: if isValidId(churchId) &&
+          isValidId(sessionId) &&
+          isEmailVerified() &&
+          isValidSession(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          (
+            (
+              isParentChurchOwner(churchId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'servantEmails', 'title', 'date', 'speaker', 'topic',
+                'notes', 'status', 'updatedAt'
+              ])
+            ) ||
+            (
+              existing().status == 'open' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'date', 'speaker', 'topic', 'notes', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(churchId) &&
+          isValidId(sessionId) &&
+          isParentChurchOwner(churchId);
+      }
+
+      match /attendance/{recordId} {
+        allow get: if isValidId(churchId) && isValidId(recordId) && isParentChurchServant(churchId);
+        allow list: if isEmailVerified() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.token.email in existing().servantEmails ||
+          isBootstrappedAdmin() ||
+          isPreAuthorizedCoServant()
+        );
+        allow create: if isValidId(churchId) &&
+          isValidId(recordId) &&
+          isEmailVerified() &&
+          isValidAttendanceRecord(incoming()) &&
+          incoming().recordedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          incoming().ownerId == getChurch(churchId).data.ownerId &&
+          exists(/databases/$(database)/documents/churches/$(churchId)/sessions/$(incoming().sessionId)) &&
+          exists(/databases/$(database)/documents/churches/$(churchId)/members/$(incoming().memberId));
+        allow update: if isValidId(churchId) &&
+          isValidId(recordId) &&
+          isEmailVerified() &&
+          isValidAttendanceRecord(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().sessionId == existing().sessionId &&
+          incoming().memberId == existing().memberId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          (
+            (
+              isParentChurchOwner(churchId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'servantEmails', 'memberName', 'memberGender', 'status',
+                'note', 'recordedBy', 'updatedAt'
+              ])
+            ) ||
+            (
+              isSessionOpen(churchId, existing().sessionId) &&
+              incoming().recordedBy == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'memberName', 'memberGender', 'status', 'note',
+                'recordedBy', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(churchId) &&
+          isValidId(recordId) &&
+          isParentChurchServant(churchId);
+      }
+
+      match /visitations/{visitId} {
+        allow get: if isValidId(churchId) && isValidId(visitId) && isParentChurchServant(churchId);
+        allow list: if isEmailVerified() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.token.email in existing().servantEmails ||
+          isBootstrappedAdmin() ||
+          isPreAuthorizedCoServant()
+        );
+        allow create: if isValidId(churchId) &&
+          isValidId(visitId) &&
+          isEmailVerified() &&
+          isValidVisitation(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          incoming().ownerId == getChurch(churchId).data.ownerId &&
+          exists(/databases/$(database)/documents/churches/$(churchId)/members/$(incoming().memberId));
+        allow update: if isValidId(churchId) &&
+          isValidId(visitId) &&
+          isEmailVerified() &&
+          isValidVisitation(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().memberId == existing().memberId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isParentChurchServant(churchId) &&
+          (
+            (
+              isParentChurchOwner(churchId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'servantEmails', 'memberName', 'type', 'outcome',
+                'servantName', 'visitDate', 'notes', 'updatedAt'
+              ])
+            ) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'memberName', 'type', 'outcome', 'servantName',
+                'visitDate', 'notes', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(churchId) &&
+          isValidId(visitId) &&
+          isParentChurchServant(churchId);
+      }
+    }
+  }
+}

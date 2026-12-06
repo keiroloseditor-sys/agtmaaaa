@@ -1,0 +1,483 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: "Readex Pro", "IBM Plex Sans Arabic", system-ui, sans-serif;
+    text-wrap: balance;
+  }
+
+  .font-mono-tabular {
+    font-family: "IBM Plex Mono", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:not(:disabled),
+  a[role="button"] {
+    transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.96);
+  }
+}
+
+.portal-canvas-bg {
+  background-color: #F4F7FB;
+  background-image: url("data:image/svg+xml,%3Csvg width='160' height='160' viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%230F2942' stroke-opacity='0.045' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M24 18v14M17 25h14'/%3E%3Ccircle cx='120' cy='28' r='7'/%3E%3Cpath d='M68 42l8-6 8 6v10H68V42z'/%3E%3Crect x='22' y='96' width='16' height='14' rx='2'/%3E%3Cpath d='M26 101h8M26 105h5'/%3E%3Cpath d='M124 98l4 8 8 1-6 6 2 8-8-4-8 4 2-8-6-6 8-1z'/%3E%3Cpath d='M78 124c4-5 12-5 14 2 2 6-14 14-14 14s-16-8-14-14c2-7 10-7 14-2z'/%3E%3Ccircle cx='50' cy='18' r='2'/%3E%3Ccircle cx='144' cy='68' r='2.5'/%3E%3Cpath d='M104 64h12M110 58v12'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.dark .portal-canvas-bg {
+  background-color: #071120;
+  background-image: url("data:image/svg+xml,%3Csvg width='160' height='160' viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%2394A3B8' stroke-opacity='0.04' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M24 18v14M17 25h14'/%3E%3Ccircle cx='120' cy='28' r='7'/%3E%3Cpath d='M68 42l8-6 8 6v10H68V42z'/%3E%3Crect x='22' y='96' width='16' height='14' rx='2'/%3E%3Cpath d='M26 101h8M26 105h5'/%3E%3Cpath d='M124 98l4 8 8 1-6 6 2 8-8-4-8 4 2-8-6-6 8-1z'/%3E%3Cpath d='M78 124c4-5 12-5 14 2 2 6-14 14-14 14s-16-8-14-14c2-7 10-7 14-2z'/%3E%3Ccircle cx='50' cy='18' r='2'/%3E%3Ccircle cx='144' cy='68' r='2.5'/%3E%3Cpath d='M104 64h12M110 58v12'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes enterUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes enterScale {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes drawerSlideLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawerSlideRight {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes statusBumpEmerald {
+  0% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.55);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 7px rgba(5, 150, 105, 0);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(5, 150, 105, 0);
+  }
+}
+
+@keyframes statusBumpAmber {
+  0% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.55);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 7px rgba(217, 119, 6, 0);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(217, 119, 6, 0);
+  }
+}
+
+@keyframes statusBumpRed {
+  0% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55);
+  }
+  35% {
+    transform: scale(1.05) translateX(-2px);
+    box-shadow: 0 0 0 7px rgba(220, 38, 38, 0);
+  }
+  65% {
+    transform: scale(1.02) translateX(2px);
+  }
+  100% {
+    transform: scale(1) translateX(0);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+  }
+}
+
+@keyframes rowHighlightPulse {
+  0% {
+    background-color: rgba(27, 94, 168, 0.14);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+}
+
+@keyframes toastCountdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes barGrowY {
+  from {
+    transform: scaleY(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes shakeX {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(7px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes indeterminateSlide {
+  0% {
+    transform: translateX(120%);
+  }
+  100% {
+    transform: translateX(-140%);
+  }
+}
+
+@keyframes fillProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes heroPan {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.06) translate3d(0, -6px, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ambientDrift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(-14px, 10px, 0) scale(1.08);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+}
+
+@keyframes orbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(130%);
+  }
+  100% {
+    transform: translateX(-130%);
+  }
+}
+
+@keyframes beamDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-14deg);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(-18px, 12px, 0) rotate(-11deg);
+    opacity: 0.6;
+  }
+}
+
+.anim-hero-pan {
+  animation: heroPan 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.anim-ambient-drift {
+  animation: ambientDrift 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.anim-float-slow {
+  animation: floatSlow 5.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.anim-beam-drift {
+  animation: beamDrift 16s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.anim-shimmer-sweep {
+  animation: shimmerSweep 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform;
+}
+
+.anim-orbit-spin {
+  animation: orbitSpin 1.3s linear infinite;
+}
+
+.anim-orbit-spin-slow {
+  animation: orbitSpin 18s linear infinite;
+}
+
+.anim-orbit-spin-reverse {
+  animation: orbitSpinReverse 2.1s linear infinite;
+}
+
+.anim-fade-in {
+  animation: fadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-backdrop-in {
+  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-enter-up {
+  animation: enterUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-view-enter {
+  animation: viewEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-enter-scale {
+  animation: enterScale 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-modal-in {
+  animation: modalIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-drawer-left {
+  animation: drawerSlideLeft 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-drawer-right {
+  animation: drawerSlideRight 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-pop-in {
+  animation: popIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-status-present {
+  animation: statusBumpEmerald 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-status-excused {
+  animation: statusBumpAmber 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-status-absent {
+  animation: statusBumpRed 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-row-highlight {
+  animation: rowHighlightPulse 1.6s ease-out both;
+}
+
+.anim-toast-in {
+  animation: toastIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-toast-out {
+  animation: toastOut 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-bar-grow {
+  transform-origin: bottom;
+  animation: barGrowY 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-shake {
+  animation: shakeX 0.36s ease-in-out both;
+}
+
+.anim-progress-indeterminate {
+  animation: indeterminateSlide 1.3s ease-in-out infinite;
+}
+
+.anim-progress-fill {
+  transform-origin: right;
+  animation: fillProgress 0.65s ease-out both;
+}
+
+.btn-lift {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease;
+}
+
+.btn-lift:not(:disabled):hover {
+  transform: translateY(-1px);
+}
+
+.btn-lift:not(:disabled):active {
+  transform: translateY(0) scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

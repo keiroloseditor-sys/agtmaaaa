@@ -1,0 +1,6 @@
+{
+  "name": "خدمة الشباب | سيستم حضور وغياب الكنيسة",
+  "description": "لوحة تحكم كاملة للخدام عشان تتابع حضور وغياب اجتماع الشباب، بيانات الشباب والبنات، الافتقاد، والإحصائيات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

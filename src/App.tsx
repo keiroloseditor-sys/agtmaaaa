@@ -1,0 +1,1270 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  CalendarCheck,
+  Check,
+  ChevronDown,
+  ChevronsUpDown,
+  HeartHandshake,
+  Home,
+  Lock,
+  LogOut,
+  Menu,
+  MessageCircle,
+  Moon,
+  PanelRightClose,
+  PanelRightOpen,
+  Phone,
+  Search,
+  Settings,
+  Share2,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import { ActionToastProvider, useActionToast } from './components/ActionToast';
+import { AttendanceView } from './components/AttendanceView';
+import { BrandMark } from './components/BrandMark';
+import { DashboardView } from './components/DashboardView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { MembersView } from './components/MembersView';
+import { ServantLoginGate } from './components/ServantLoginGate';
+import { SettingsView } from './components/SettingsView';
+import { VisitationView } from './components/VisitationView';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  buildWhatsappLink,
+  computeMemberStats,
+  computeSessionAnalytics,
+  formatWhatsappMessage,
+  getTodayIso,
+} from './lib/utils';
+import {
+  addVisitation,
+  findOrCreateChurchForUser,
+  seedStarterChurchData,
+  subscribeToAttendance,
+  subscribeToChurch,
+  subscribeToMembers,
+  subscribeToSessions,
+  subscribeToVisitations,
+} from './services/churchService';
+import {
+  AppView,
+  AttendanceRecord,
+  Church,
+  MeetingSession,
+  VisitationLog,
+  VisitationOutcome,
+  VisitationType,
+  YouthMember,
+} from './types';
+
+const VARIABLE_POST_GOOGLE_DURATIONS = [5, 10, 15, 20, 25, 30] as const;
+
+function pickVariableLoadingSeconds(): number {
+  const idx = Math.floor(Math.random() * VARIABLE_POST_GOOGLE_DURATIONS.length);
+  return VARIABLE_POST_GOOGLE_DURATIONS[idx];
+}
+
+function MainApp() {
+  const { showToast } = useActionToast();
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [church, setChurch] = useState<Church | null>(null);
+  const [churchLoadError, setChurchLoadError] = useState<string | null>(null);
+  const [churchRetryKey, setChurchRetryKey] = useState(0);
+  const [members, setMembers] = useState<YouthMember[]>([]);
+  const [sessions, setSessions] = useState<MeetingSession[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [visitations, setVisitations] = useState<VisitationLog[]>([]);
+  const [postGoogleTotalSeconds, setPostGoogleTotalSeconds] = useState(0);
+  const [postGoogleHoldSeconds, setPostGoogleHoldSeconds] = useState(0);
+
+  const [requestedChurchId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('church');
+    } catch {
+      return null;
+    }
+  });
+
+  const [unlocked, setUnlocked] = useState(false);
+  const [currentView, setCurrentView] = useState<AppView>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [portalGroupOpen, setPortalGroupOpen] = useState(true);
+  const [serviceGroupOpen, setServiceGroupOpen] = useState(true);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [quickSearchText, setQuickSearchText] = useState('');
+
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('church_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const [seeding, setSeeding] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [lockingOverlay, setLockingOverlay] = useState(false);
+  const [copiedLinkToast, setCopiedLinkToast] = useState(false);
+
+  // Quick Visitation Modal state
+  const [visitModalOpen, setVisitModalOpen] = useState(false);
+  const [visitMemberId, setVisitMemberId] = useState('');
+  const [visitType, setVisitType] = useState<VisitationType>('call');
+  const [visitOutcome, setVisitOutcome] = useState<VisitationOutcome>('reached');
+  const [visitServantName, setVisitServantName] = useState('');
+  const [visitDate, setVisitDate] = useState(getTodayIso());
+  const [visitNotes, setVisitNotes] = useState('');
+  const [savingVisit, setSavingVisit] = useState(false);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add('dark');
+    else root.classList.remove('dark');
+    try {
+      localStorage.setItem('church_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage error
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (!firebaseUser) {
+        setChurch(null);
+        setMembers([]);
+        setSessions([]);
+        setAttendance([]);
+        setVisitations([]);
+        setPostGoogleHoldSeconds(0);
+        setPostGoogleTotalSeconds(0);
+        setUnlocked(false);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!user || postGoogleHoldSeconds <= 0 || churchLoadError) return;
+    const timer = window.setInterval(() => {
+      setPostGoogleHoldSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [user, postGoogleHoldSeconds, churchLoadError]);
+
+  useEffect(() => {
+    if (!user) {
+      setChurchLoadError(null);
+      return;
+    }
+    let active = true;
+    setChurchLoadError(null);
+
+    findOrCreateChurchForUser(user, requestedChurchId)
+      .then((loadedChurch) => {
+        if (!active) return;
+        setChurch(loadedChurch);
+        setChurchLoadError(null);
+        if (!loadedChurch.requirePasscode) {
+          setUnlocked(true);
+        } else {
+          const sessionKey = `church_unlocked_${loadedChurch.id}`;
+          if (sessionStorage.getItem(sessionKey) === 'true') {
+            setUnlocked(true);
+          }
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load church:', err);
+        if (!active) return;
+        setChurchLoadError('حصلت مشكلة في الاتصال بقاعدة البيانات. اتأكد من النت واضغط "حاول تاني".');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user, churchRetryKey, requestedChurchId]);
+
+  useEffect(() => {
+    if (!user || !church || !unlocked) return;
+
+    const unsubChurch = subscribeToChurch(church.id, setChurch);
+    const unsubMembers = subscribeToMembers(church, user, setMembers);
+    const unsubSessions = subscribeToSessions(church, user, setSessions);
+    const unsubAttendance = subscribeToAttendance(church, user, setAttendance);
+    const unsubVisitations = subscribeToVisitations(church, user, setVisitations);
+
+    return () => {
+      unsubChurch();
+      unsubMembers();
+      unsubSessions();
+      unsubAttendance();
+      unsubVisitations();
+    };
+  }, [user, church?.id, unlocked]);
+
+  useEffect(() => {
+    if (!unlocked || !church || !church.requirePasscode || church.autoLockMinutes <= 0) {
+      return;
+    }
+    let timerId: number;
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        sessionStorage.removeItem(`church_unlocked_${church.id}`);
+        setUnlocked(false);
+      }, church.autoLockMinutes * 60 * 1000);
+    };
+
+    const events = ['mousedown', 'keydown', 'touchstart'] as const;
+    events.forEach((ev) => window.addEventListener(ev, resetTimer));
+    resetTimer();
+
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [unlocked, church]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      const waitSeconds = pickVariableLoadingSeconds();
+      setPostGoogleTotalSeconds(waitSeconds);
+      setPostGoogleHoldSeconds(waitSeconds);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'معرفناش نسجل دخول، جرب تاني لو سمحت.'
+      );
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setSigningOut(true);
+    setAccountMenuOpen(false);
+    setMobileMenuOpen(false);
+    setPostGoogleHoldSeconds(0);
+    setPostGoogleTotalSeconds(0);
+    try {
+      await new Promise((r) => setTimeout(r, 420));
+      if (church) {
+        sessionStorage.removeItem(`church_unlocked_${church.id}`);
+      }
+      await signOut(auth);
+      showToast({
+        kind: 'success',
+        title: 'تم تسجيل الخروج بنجاح',
+        subtitle: 'مستنيينك في الخدمة الجاية',
+      });
+    } finally {
+      setSigningOut(false);
+    }
+  }, [church, showToast]);
+
+  const handleUnlock = useCallback(() => {
+    if (church) {
+      sessionStorage.setItem(`church_unlocked_${church.id}`, 'true');
+    }
+    setUnlocked(true);
+    showToast({
+      kind: 'success',
+      title: 'أهلاً بيك في لوحة الخدام',
+      subtitle: church?.meetingName,
+    });
+  }, [church, showToast]);
+
+  const handleLockNow = useCallback(() => {
+    setLockingOverlay(true);
+    setAccountMenuOpen(false);
+    setMobileMenuOpen(false);
+    window.setTimeout(() => {
+      if (church) {
+        sessionStorage.removeItem(`church_unlocked_${church.id}`);
+      }
+      setUnlocked(false);
+      setLockingOverlay(false);
+      showToast({
+        kind: 'success',
+        title: 'تم قفل اللوحة بباسورد الدخول',
+      });
+    }, 380);
+  }, [church, showToast]);
+
+  const handleSeedSampleData = useCallback(async () => {
+    if (!church || !user) return;
+    setSeeding(true);
+    try {
+      await seedStarterChurchData(church, user);
+      showToast({
+        kind: 'success',
+        title: 'تم تنزيل البيانات التجريبية',
+        subtitle: 'تقدر تجرب الحضور والإحصائيات دلوقتي',
+      });
+    } finally {
+      setSeeding(false);
+    }
+  }, [church, user, showToast]);
+
+  const openVisitationModal = useCallback(
+    (member?: YouthMember) => {
+      setVisitMemberId(member?.id || members[0]?.id || '');
+      setVisitType('call');
+      setVisitOutcome('reached');
+      setVisitServantName(user?.displayName || church?.leadServantName || 'خادم الاجتماع');
+      setVisitDate(getTodayIso());
+      setVisitNotes('');
+      setVisitModalOpen(true);
+    },
+    [members, user, church]
+  );
+
+  const handleSaveVisitation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!church || !user || !visitMemberId) return;
+    const target = members.find((m) => m.id === visitMemberId);
+    if (!target) return;
+
+    setSavingVisit(true);
+    try {
+      await addVisitation(church, user, {
+        memberId: target.id,
+        memberName: target.fullName,
+        type: visitType,
+        outcome: visitOutcome,
+        servantName: visitServantName || 'خادم الاجتماع',
+        visitDate,
+        notes: visitNotes,
+      });
+      setVisitModalOpen(false);
+      showToast({
+        kind: 'visitation',
+        title: 'تم تسجيل الافتقاد بنجاح',
+        subtitle: target.fullName,
+      });
+    } finally {
+      setSavingVisit(false);
+    }
+  };
+
+  const handleCopyDashboardLink = async () => {
+    if (!church) return;
+    const url = `${window.location.origin}${window.location.pathname}?church=${church.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLinkToast(true);
+      showToast({
+        kind: 'success',
+        title: 'تم نسخ لينك الداشبورد',
+        subtitle: 'تقدر تبعته لباقي الخدام دلوقتي',
+      });
+      setTimeout(() => setCopiedLinkToast(false), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  // Real sidebar metrics computed from live Firestore state
+  const urgentFollowUpCount = useMemo(() => {
+    if (!church) return 0;
+    const stats = computeMemberStats(
+      members,
+      sessions,
+      attendance,
+      church.absenceAlertThreshold
+    );
+    return stats.filter((s) => s.needsFollowUp).length;
+  }, [church, members, sessions, attendance]);
+
+  const latestAttendanceRate = useMemo(() => {
+    if (sessions.length === 0) return null;
+    const analytics = computeSessionAnalytics(sessions, members, attendance);
+    const withData = analytics.filter((s) => s.present + s.absent + s.excused > 0);
+    if (withData.length === 0) return null;
+    return withData[withData.length - 1].rate;
+  }, [sessions, members, attendance]);
+
+  const activeMemberCount = useMemo(
+    () => members.filter((m) => m.active).length,
+    [members]
+  );
+
+  const quickSearchResults = useMemo(() => {
+    const q = quickSearchText.trim().toLowerCase();
+    if (!q) return members.slice(0, 6);
+    return members
+      .filter(
+        (m) =>
+          m.fullName.toLowerCase().includes(q) ||
+          m.memberCode.toLowerCase().includes(q) ||
+          m.phone.includes(q) ||
+          m.group.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [members, quickSearchText]);
+
+  const portalNavItems = useMemo(
+    () => [
+      {
+        id: 'dashboard' as AppView,
+        label: 'الرئيسية',
+        icon: <Home className="w-4 h-4" />,
+        badge: null,
+        badgeTone: 'white' as const,
+      },
+      {
+        id: 'visitations' as AppView,
+        label: 'الافتقاد والمتابعة',
+        icon: <HeartHandshake className="w-4 h-4" />,
+        badge: urgentFollowUpCount > 0 ? String(urgentFollowUpCount) : null,
+        badgeTone: 'white' as const,
+      },
+    ],
+    [urgentFollowUpCount]
+  );
+
+  const serviceNavItems = useMemo(
+    () => [
+      {
+        id: 'attendance' as AppView,
+        label: 'الحضور والغياب',
+        icon: <CalendarCheck className="w-4 h-4" />,
+        badge: latestAttendanceRate !== null ? `${latestAttendanceRate}%` : null,
+        badgeTone: 'emerald' as const,
+      },
+      {
+        id: 'members' as AppView,
+        label: 'الشباب والبنات',
+        icon: <Users className="w-4 h-4" />,
+        badge: activeMemberCount > 0 ? String(activeMemberCount) : null,
+        badgeTone: 'slate' as const,
+      },
+      {
+        id: 'settings' as AppView,
+        label: 'الإعدادات والباسورد',
+        icon: <Settings className="w-4 h-4" />,
+        badge: null,
+        badgeTone: 'slate' as const,
+      },
+    ],
+    [latestAttendanceRate, activeMemberCount]
+  );
+
+  const currentTitle =
+    [...portalNavItems, ...serviceNavItems].find((n) => n.id === currentView)?.label || 'الرئيسية';
+
+  const servantDisplayName = user?.displayName || church?.leadServantName || 'خادم الاجتماع';
+  const servantInitial = servantDisplayName.trim().charAt(0);
+
+  if (!authReady) {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen portal-canvas-bg flex items-center justify-center p-6"
+      >
+        <div className="anim-enter-scale bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 border-t-4 border-t-[#1B5EA8] rounded-2xl p-8 max-w-sm w-full text-center shadow-md space-y-5">
+          <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+            <div className="absolute inset-0 rounded-full border-2 border-slate-200 dark:border-slate-700 border-t-[#1B5EA8] animate-spin" />
+            <div className="w-12 h-12 rounded-full bg-[#081C38] flex items-center justify-center">
+              <BrandMark className="w-10 h-10" />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="font-display text-base font-bold text-[#081C38] dark:text-slate-100">
+              بوابة خدمة الشباب
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              بنحمل بيانات الجلسة ونظام الحضور والغياب...
+            </div>
+          </div>
+
+          <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div className="anim-progress-indeterminate w-1/2 h-full rounded-full bg-gradient-to-l from-[#1B5EA8] to-sky-400" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !church || !unlocked || postGoogleHoldSeconds > 0) {
+    return (
+      <ServantLoginGate
+        user={user}
+        church={church}
+        authLoading={authLoading}
+        authError={authError}
+        churchLoadError={churchLoadError}
+        postGoogleHoldSeconds={postGoogleHoldSeconds}
+        postGoogleTotalSeconds={postGoogleTotalSeconds}
+        onRetryLoadChurch={() => setChurchRetryKey((k) => k + 1)}
+        onGoogleSignIn={handleGoogleSignIn}
+        onSignOut={handleSignOut}
+        onUnlock={handleUnlock}
+        darkMode={darkMode}
+        onToggleDarkMode={setDarkMode}
+      />
+    );
+  }
+
+  const renderSidebarContent = (isMobile = false) => (
+    <>
+      {/* Sidebar Header */}
+      <div className="h-[68px] px-5 flex items-center justify-between gap-3 border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandMark className="w-10 h-10" />
+          <div className="min-w-0">
+            <div className="font-display font-bold text-sm text-white truncate">
+              {church.meetingName}
+            </div>
+            <div className="text-[11px] text-slate-400 truncate">
+              {church.churchName}
+            </div>
+          </div>
+        </div>
+        {isMobile && (
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      {/* Collapsible Navigation Groups */}
+      <div className="flex-1 px-3.5 py-5 space-y-5 overflow-y-auto">
+        {/* Group 1: Portal */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setPortalGroupOpen((prev) => !prev)}
+            className="w-full px-2 mb-2.5 flex items-center gap-2 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
+          >
+            <span>بوابتك</span>
+            <span className="flex-1 h-px bg-white/10" aria-hidden="true" />
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+                portalGroupOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          <div
+            className={`grid transition-all duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              portalGroupOpen
+                ? 'grid-rows-[1fr] opacity-100'
+                : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+            }`}
+          >
+            <nav className="overflow-hidden space-y-1.5 py-0.5">
+              {portalNavItems.map((item) => {
+                const active = currentView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setCurrentView(item.id);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`group relative w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#1B5EA8] text-white shadow-sm'
+                        : 'text-slate-300 hover:bg-white/8 hover:text-white hover:-translate-x-0.5'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="anim-pop-in absolute right-1 top-2 bottom-2 w-1 rounded-full bg-sky-300"
+                      />
+                    )}
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`transition-transform duration-200 ${
+                          active ? 'scale-110' : 'group-hover:scale-110'
+                        }`}
+                      >
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge && (
+                      <span
+                        key={item.badge}
+                        className="anim-pop-in px-2 py-0.5 rounded-full text-[11px] font-bold font-mono-tabular shrink-0 bg-white text-[#0A1D37]"
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </div>
+
+        {/* Group 2: Service & Follow-up */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setServiceGroupOpen((prev) => !prev)}
+            className="w-full px-2 mb-2.5 flex items-center gap-2 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
+          >
+            <span>الخدمة والمتابعة</span>
+            <span className="flex-1 h-px bg-white/10" aria-hidden="true" />
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+                serviceGroupOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          <div
+            className={`grid transition-all duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              serviceGroupOpen
+                ? 'grid-rows-[1fr] opacity-100'
+                : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+            }`}
+          >
+            <nav className="overflow-hidden space-y-1.5 py-0.5">
+              {serviceNavItems.map((item) => {
+                const active = currentView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setCurrentView(item.id);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`group relative w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#1B5EA8] text-white shadow-sm'
+                        : 'text-slate-300 hover:bg-white/8 hover:text-white hover:-translate-x-0.5'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="anim-pop-in absolute right-1 top-2 bottom-2 w-1 rounded-full bg-sky-300"
+                      />
+                    )}
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`transition-transform duration-200 ${
+                          active ? 'scale-110' : 'group-hover:scale-110'
+                        }`}
+                      >
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge && (
+                      <span
+                        key={item.badge}
+                        className={`anim-pop-in px-2 py-0.5 rounded-full text-[11px] font-bold font-mono-tabular shrink-0 ${
+                          item.badgeTone === 'emerald'
+                            ? 'bg-emerald-900/90 text-emerald-300 border border-emerald-700/60'
+                            : 'bg-white/12 text-slate-200'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Servant Account Bar */}
+      <div className="p-3 border-t border-white/10 relative shrink-0">
+        {accountMenuOpen && (
+          <div className="anim-enter-scale mb-2 rounded-xl bg-[#0E294D] border border-white/15 p-1.5 space-y-1 shadow-lg">
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                void handleCopyDashboardLink();
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-200 hover:bg-white/10 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 text-sky-300" />
+              <span>{copiedLinkToast ? 'اللينك اتنسخ!' : 'انسخ لينك الداشبورد'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                if (isMobile) setMobileMenuOpen(false);
+                handleLockNow();
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-200 hover:bg-white/10 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5 text-amber-300" />
+              <span>اقفل اللوحة بباسورد</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-red-300 hover:bg-red-500/15 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>تسجيل الخروج</span>
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setAccountMenuOpen((prev) => !prev)}
+          className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/8 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={servantDisplayName}
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-full object-cover ring-1 ring-white/30 shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-[#1B5EA8] border border-white/25 flex items-center justify-center text-xs font-bold text-white shrink-0">
+                {servantInitial}
+              </div>
+            )}
+            <div className="text-right min-w-0">
+              <div className="text-xs font-semibold text-white truncate">
+                {servantDisplayName}
+              </div>
+              <div className="text-[10px] text-slate-400 truncate font-mono-tabular">
+                {user.email}
+              </div>
+            </div>
+          </div>
+          <ChevronsUpDown className="w-4 h-4 text-slate-400 shrink-0" />
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div
+      dir="rtl"
+      className="anim-fade-in min-h-screen portal-canvas-bg text-slate-900 dark:text-slate-100 flex"
+    >
+      {/* Desktop Deep Navy Sidebar with Smooth Slide Toggle */}
+      <aside
+        aria-hidden={sidebarHidden}
+        className={`no-print hidden lg:flex lg:w-[268px] lg:flex-col lg:fixed lg:inset-y-0 lg:right-0 bg-[#081C38] border-l border-[#132E54] z-30 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          sidebarHidden ? 'translate-x-full opacity-0 pointer-events-none' : 'translate-x-0 opacity-100'
+        }`}
+      >
+        {renderSidebarContent(false)}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="anim-backdrop-in fixed inset-0 bg-slate-950/65 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="anim-drawer-right relative w-72 max-w-[84vw] bg-[#081C38] h-full flex flex-col border-l border-[#132E54] z-10">
+            {renderSidebarContent(true)}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          sidebarHidden ? 'lg:pr-0' : 'lg:pr-[268px]'
+        }`}
+      >
+        {/* Top White Portal Header Bar */}
+        <header className="no-print h-16 px-3 sm:px-6 lg:px-8 bg-white/95 dark:bg-[#0B192E]/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-20">
+          {/* Right Side (RTL Start): Hide/Show Sidebar Button + Page Context */}
+          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="افتح القائمة"
+              className="btn-lift lg:hidden p-2 rounded-xl border border-slate-300 dark:border-slate-700 text-[#0F2942] dark:text-slate-200 cursor-pointer shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSidebarHidden((prev) => !prev)}
+              className="btn-lift hidden lg:inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-[#0F2942] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {sidebarHidden ? (
+                <>
+                  <PanelRightOpen className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400 anim-pop-in" />
+                  <span>إظهار القائمة</span>
+                </>
+              ) : (
+                <>
+                  <PanelRightClose className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400 anim-pop-in" />
+                  <span>إخفاء القائمة</span>
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-500 dark:text-slate-400 font-medium hidden sm:inline whitespace-nowrap">
+                بوابتك
+              </span>
+              <span
+                className="text-slate-300 dark:text-slate-600 hidden sm:inline"
+                aria-hidden="true"
+              >
+                /
+              </span>
+              <h1
+                key={currentTitle}
+                className="anim-view-enter font-display font-bold text-sm sm:text-base text-[#0F2942] dark:text-slate-100 truncate"
+              >
+                {currentTitle}
+              </h1>
+            </div>
+          </div>
+
+          {/* Left Side (RTL End): Search, Share Link, Theme Segmented Switch */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQuickSearchOpen(true)}
+              aria-label="بحث سريع في الشباب"
+              title="بحث سريع في الشباب"
+              className="btn-lift p-2 sm:p-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyDashboardLink()}
+              className="btn-lift inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap min-h-[38px]"
+            >
+              {copiedLinkToast ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600 anim-pop-in" />
+                  <span>اتنسخ</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span className="sm:hidden">مشاركة</span>
+                  <span className="hidden sm:inline">مشاركة اللينك</span>
+                </>
+              )}
+            </button>
+
+            {/* Segmented Control matching top-left switch in reference */}
+            <div className="flex items-center p-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setDarkMode(false)}
+                aria-label="الوضع الفاتح"
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  !darkMode
+                    ? 'bg-white text-[#0F2942] shadow-xs border border-slate-200/80'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sun className={`w-3.5 h-3.5 ${!darkMode ? 'anim-pop-in' : ''}`} />
+                <span>فاتح</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDarkMode(true)}
+                aria-label="الوضع الغامق"
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'bg-[#1B5EA8] text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Moon className={`w-3.5 h-3.5 ${darkMode ? 'anim-pop-in' : ''}`} />
+                <span>غامق</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Viewport Content */}
+        <main className="flex-1 p-3 sm:p-5 lg:p-7 max-w-[1380px] w-full mx-auto">
+          <div key={currentView} className="anim-view-enter">
+            {currentView === 'dashboard' && (
+              <DashboardView
+                church={church}
+                user={user}
+                members={members}
+                sessions={sessions}
+                attendance={attendance}
+                visitations={visitations}
+                onNavigate={setCurrentView}
+                onQuickVisitation={openVisitationModal}
+                onSeedSampleData={handleSeedSampleData}
+                seeding={seeding}
+              />
+            )}
+
+            {currentView === 'attendance' && (
+              <AttendanceView
+                church={church}
+                user={user}
+                members={members}
+                sessions={sessions}
+                attendance={attendance}
+                onNavigateToMembers={() => setCurrentView('members')}
+              />
+            )}
+
+            {currentView === 'members' && (
+              <MembersView
+                church={church}
+                members={members}
+                sessions={sessions}
+                attendance={attendance}
+                visitations={visitations}
+                onQuickVisitation={openVisitationModal}
+                onSeedSampleData={handleSeedSampleData}
+                seeding={seeding}
+              />
+            )}
+
+            {currentView === 'visitations' && (
+              <VisitationView
+                church={church}
+                members={members}
+                sessions={sessions}
+                attendance={attendance}
+                visitations={visitations}
+                onOpenNewVisitation={openVisitationModal}
+              />
+            )}
+
+            {currentView === 'settings' && (
+              <SettingsView
+                church={church}
+                user={user}
+                members={members}
+                sessions={sessions}
+                attendance={attendance}
+                visitations={visitations}
+                onLockNow={handleLockNow}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Quick Search Youth Modal */}
+      {quickSearchOpen && (
+        <div
+          className="anim-backdrop-in fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-start justify-center p-4 pt-16 sm:pt-24"
+          onClick={() => setQuickSearchOpen(false)}
+        >
+          <div
+            className="anim-modal-in bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full overflow-hidden shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={quickSearchText}
+                onChange={(e) => setQuickSearchText(e.target.value)}
+                placeholder="ابحث عن أي شاب أو بنت بالاسم أو الكود أو الموبايل..."
+                className="flex-1 bg-transparent text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setQuickSearchOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {quickSearchResults.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                  مفيش حد بالاسم أو الكود ده.
+                </div>
+              ) : (
+                quickSearchResults.map((m) => {
+                  const waUrl = buildWhatsappLink(
+                    m.phone,
+                    formatWhatsappMessage(church.whatsappTemplate, m.fullName, church.meetingName)
+                  );
+                  return (
+                    <div
+                      key={m.id}
+                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {m.fullName}
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                          <span className="font-mono-tabular">{m.memberCode}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{m.group}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {m.phone && (
+                          <a
+                            href={`tel:${m.phone}`}
+                            title="اتصل"
+                            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                        {waUrl && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="واتساب"
+                            className="p-2 rounded-lg border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickSearchOpen(false);
+                            openVisitationModal(m);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#1B5EA8] text-white text-xs font-medium cursor-pointer"
+                        >
+                          افتقاد
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex justify-between items-center text-xs">
+              <span className="text-slate-500 dark:text-slate-400">
+                إجمالي المسجلين: {members.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickSearchOpen(false);
+                  setCurrentView('members');
+                }}
+                className="text-[#1B5EA8] dark:text-sky-400 font-semibold hover:underline cursor-pointer"
+              >
+                افتح جدول الشباب والبنات كله
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Visitation Log Modal */}
+      {visitModalOpen && (
+        <div className="anim-backdrop-in fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="anim-modal-in bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                سجّل متابعة افتقاد
+              </h3>
+              <button
+                type="button"
+                onClick={() => setVisitModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveVisitation(e)} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  الشاب / الشابة *
+                </label>
+                <select
+                  required
+                  value={visitMemberId}
+                  onChange={(e) => setVisitMemberId(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                >
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.fullName} ({m.group})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    اتواصلت معاه إزاي؟
+                  </label>
+                  <select
+                    value={visitType}
+                    onChange={(e) => setVisitType(e.target.value as VisitationType)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="call">مكالمة تليفون</option>
+                    <option value="visit">زيارة في البيت</option>
+                    <option value="whatsapp">رسالة واتساب</option>
+                    <option value="prayer">صلاة ومتابعة</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    إيه اللي حصل؟
+                  </label>
+                  <select
+                    value={visitOutcome}
+                    onChange={(e) => setVisitOutcome(e.target.value as VisitationOutcome)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="reached">اطمنا عليه</option>
+                    <option value="needs_followup">محتاج نسأل عليه تاني</option>
+                    <option value="no_answer">مردش</option>
+                    <option value="resolved">الحمد لله رجع الاجتماع</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    اسم الخادم *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={100}
+                    value={visitServantName}
+                    onChange={(e) => setVisitServantName(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    التاريخ *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={visitDate}
+                    onChange={(e) => setVisitDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 font-mono-tabular"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  ملاحظات الافتقاد
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  value={visitNotes}
+                  onChange={(e) => setVisitNotes(e.target.value)}
+                  placeholder="اكتب إيه اللي حصل في المكالمة أو الزيارة..."
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVisitModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingVisit}
+                  className="px-5 py-2 rounded-xl bg-[#1B5EA8] text-white text-xs font-semibold hover:bg-[#164E8D] disabled:opacity-60 cursor-pointer"
+                >
+                  {savingVisit ? 'بنحفظ...' : 'احفظ المتابعة'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Sign-out / Lock Animated Transition Overlay */}
+      {(signingOut || lockingOverlay) && (
+        <div className="anim-backdrop-in fixed inset-0 z-[80] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="anim-enter-scale bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 border-t-4 border-t-[#1B5EA8] rounded-2xl p-7 max-w-xs w-full text-center shadow-2xl space-y-4">
+            <div className="relative w-14 h-14 mx-auto flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-2 border-slate-200 dark:border-slate-700 border-t-[#1B5EA8] animate-spin" />
+              <div
+                className={`anim-pop-in w-10 h-10 rounded-full flex items-center justify-center ${
+                  signingOut
+                    ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400'
+                    : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {signingOut ? <LogOut className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="font-display text-sm font-bold text-[#081C38] dark:text-slate-100">
+                {signingOut ? 'جاري تسجيل الخروج...' : 'بنقفل اللوحة بباسورد...'}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {signingOut ? 'بنشيل جلسة الدخول بأمان' : 'محدش هيقدر يفتحها غير بالباسورد'}
+              </div>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div className="anim-progress-fill w-full h-full bg-[#1B5EA8] rounded-full" />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ActionToastProvider>
+        <MainApp />
+      </ActionToastProvider>
+    </ErrorBoundary>
+  );
+}
