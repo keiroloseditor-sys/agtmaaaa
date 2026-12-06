@@ -690,6 +690,7 @@ function MainApp() {
         authLoading={authLoading}
         authError={authError}
         unauthorizedDomainHost={unauthorizedDomainHost}
+        authSettingsUrl={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
         churchLoadError={churchLoadError}
         postGoogleHoldSeconds={postGoogleHoldSeconds}
         postGoogleTotalSeconds={postGoogleTotalSeconds}

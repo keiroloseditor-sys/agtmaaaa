@@ -2,34 +2,23 @@ import React, { useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ArrowLeft,
-  ArrowUp,
-  BarChart3,
-  CalendarCheck,
   Check,
   ChevronDown,
-  Clock,
   Cloud,
   Copy,
-  Download,
+  ExternalLink,
   Eye,
   EyeOff,
-  HeartHandshake,
   HelpCircle,
   KeyRound,
-  Layers,
   Loader2,
   Lock,
   LogOut,
-  MessageCircle,
   Moon,
-  Phone,
-  QrCode,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
   Sun,
   Users,
-  X,
 } from 'lucide-react';
 import { sha256Hex } from '../lib/utils';
 import { DEFAULT_PASSCODE } from '../services/churchService';
@@ -42,6 +31,7 @@ interface ServantLoginGateProps {
   authLoading: boolean;
   authError: string | null;
   unauthorizedDomainHost?: string | null;
+  authSettingsUrl?: string | null;
   churchLoadError?: string | null;
   postGoogleHoldSeconds?: number;
   postGoogleTotalSeconds?: number;
@@ -54,97 +44,13 @@ interface ServantLoginGateProps {
   onToggleDarkMode?: (dark: boolean) => void;
 }
 
-type FeatureKey = 'attendance' | 'visitation' | 'members' | 'analytics';
-type DemoStatus = 'present' | 'excused' | 'absent';
-type DemoChannel = 'whatsapp' | 'call' | 'visit';
-type DemoGroup = 'الكل' | 'جامعيين' | 'خارجيين' | 'ولاد وبنات';
-
-interface FeatureDetail {
-  id: FeatureKey;
-  tabLabel: string;
-  title: string;
-  subtitle: string;
-  points: string[];
-  accentClass: string;
-  icon: React.ReactNode;
-}
-
 interface FaqItem {
   id: string;
   question: string;
   answer: string;
 }
 
-const LOGIN_ARCH_IMAGE = '/src/assets/images/sanctuary_login_arch_1796346411090.jpg';
 const LOGIN_BANNER_IMAGE = '/src/assets/images/church_ministry_banner_1796346411138.jpg';
-
-const FEATURE_LIST: FeatureDetail[] = [
-  {
-    id: 'attendance',
-    tabLabel: 'التحضير السريع',
-    title: 'تسجيل الحضور والغياب في ثانية واحدة',
-    subtitle: 'جرّب بنفسك تضغط على حالة الحضور تحت عشان تشوف سرعة التحضير جوه الاجتماع.',
-    points: [
-      'تسجيل حاضر أو معتذر بملاحظة أو غائب بضغطة واحدة',
-      'بحث فوري بالكود أو الاسم أو الموبايل من الموبايل واللابتوب',
-      'قفل سجل الاجتماع بعد نهايته لحماية البيانات',
-    ],
-    accentClass: 'text-sky-300 bg-sky-500/20 border-sky-400/30',
-    icon: <CalendarCheck className="w-4 h-4" />,
-  },
-  {
-    id: 'visitation',
-    tabLabel: 'تنبيهات الافتقاد',
-    title: 'محدش من الشباب هيغيب من غير سؤال',
-    subtitle: 'البوابة بتلقط الغياب المتكرر تلقائياً وتجهزلك رسالة الواتساب أو المكالمة فوراً.',
-    points: [
-      'تنبيه تلقائي لما شاب أو بنت يغيبوا عدد مرات متتالية',
-      'إرسال رسالة اطمئنان جاهزة على الواتساب أو اتصال مباشر',
-      'أرشفة كاملة لكل مكالمة وزيارة مع ملاحظات الخدام',
-    ],
-    accentClass: 'text-amber-300 bg-amber-500/20 border-amber-400/30',
-    icon: <HeartHandshake className="w-4 h-4" />,
-  },
-  {
-    id: 'members',
-    tabLabel: 'السنوات الدراسية',
-    title: 'تنظيم كامل للجامعيين والخارجيين والولاد والبنات',
-    subtitle: 'فلترة فورية حسب المرحلة أو النوع مع كروت QR للطباعة وأعياد الميلاد.',
-    points: [
-      'تقسيم واضح لجامعيين وخارجيين وولاد وبنات',
-      'إصدار كارت عضوية برمز QR جاهز للتحضير السريع',
-      'تنبيهات بأعياد الميلاد اللي جاية عشان نعيّد على كل مخدوم',
-    ],
-    accentClass: 'text-emerald-300 bg-emerald-500/20 border-emerald-400/30',
-    icon: <Users className="w-4 h-4" />,
-  },
-  {
-    id: 'analytics',
-    tabLabel: 'التقارير والأمان',
-    title: 'إحصائيات أسبوعية وشيت Excel بضغطة',
-    subtitle: 'تابع نسب الحضور الأسبوعية بالرسوم البيانية ونزّل نسخة احتياطية كاملة.',
-    points: [
-      'مقارنة الحاضرين والغائبين والمعتذرين أسبوع بأسبوع',
-      'تصدير قوائم الأسماء والحضور لملف Excel في أي لحظة',
-      'تشفير دخول الخدام برمز أمان وقفل تلقائي للشاشة',
-    ],
-    accentClass: 'text-violet-300 bg-violet-500/20 border-violet-400/30',
-    icon: <BarChart3 className="w-4 h-4" />,
-  },
-];
-
-const DEMO_ROSTER: Array<{ code: string; name: string; group: Exclude<DemoGroup, 'الكل'> }> = [
-  { code: 'YM-101', name: 'كيرلس عماد ميلاد', group: 'جامعيين' },
-  { code: 'YM-104', name: 'بولا سامح رياض', group: 'خارجيين' },
-  { code: 'YM-108', name: 'دميانة مينا جرجس', group: 'ولاد وبنات' },
-];
-
-const DEMO_WEEKS = [
-  { label: 'الأسبوع 1', rate: 72, present: 44 },
-  { label: 'الأسبوع 2', rate: 79, present: 49 },
-  { label: 'الأسبوع 3', rate: 84, present: 52 },
-  { label: 'الأسبوع 4', rate: 91, present: 57 },
-];
 
 const FAQ_ITEMS: FaqItem[] = [
   {
@@ -193,6 +99,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
   authLoading,
   authError,
   unauthorizedDomainHost,
+  authSettingsUrl,
   churchLoadError,
   postGoogleHoldSeconds = 0,
   postGoogleTotalSeconds = 15,
@@ -211,18 +118,9 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
   const [verifying, setVerifying] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [unlockSuccess, setUnlockSuccess] = useState(false);
-  const [archImgError, setArchImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
-
-  // Interactive showcase & FAQ state
-  const [activeFeature, setActiveFeature] = useState<FeatureKey>('attendance');
-  const [demoStatus, setDemoStatus] = useState<DemoStatus>('present');
-  const [demoBumpTick, setDemoBumpTick] = useState(0);
-  const [demoChannel, setDemoChannel] = useState<DemoChannel>('whatsapp');
-  const [demoGroup, setDemoGroup] = useState<DemoGroup>('الكل');
-  const [selectedWeekIndex, setSelectedWeekIndex] = useState<number>(3);
   const [openFaqId, setOpenFaqId] = useState<string>('faq-new-servant');
 
   const handleSignOutClick = async () => {
@@ -296,17 +194,12 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
     ? 38
     : 18;
 
-  const currentFeature = FEATURE_LIST.find((f) => f.id === activeFeature) || FEATURE_LIST[0];
-  const filteredDemoRoster =
-    demoGroup === 'الكل' ? DEMO_ROSTER : DEMO_ROSTER.filter((m) => m.group === demoGroup);
-  const selectedWeek = DEMO_WEEKS[selectedWeekIndex] || DEMO_WEEKS[3];
-
   return (
     <div
       dir="rtl"
-      className="anim-fade-in relative min-h-screen overflow-x-hidden bg-gradient-to-br from-[#D6E2F5] via-[#E6EEF9] to-[#F3EDE0] dark:from-[#040D1B] dark:via-[#081933] dark:to-[#0C2244] grid grid-cols-1 lg:grid-cols-12 items-stretch"
+      className="anim-fade-in relative min-h-screen overflow-x-hidden bg-gradient-to-br from-[#EEF4FC] via-[#F7FAFF] to-[#F8F5EE] dark:from-[#040D1B] dark:via-[#081933] dark:to-[#0C2244] flex flex-col"
     >
-      {/* Full-Canvas Architectural Backdrop Layer (Eliminates plain white emptiness across Light & Dark modes) */}
+      {/* Full-Canvas Subtle Atmospheric Layer */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {!bannerImgError && (
           <img
@@ -314,20 +207,20 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
             alt=""
             referrerPolicy="no-referrer"
             onError={() => setBannerImgError(true)}
-            className="anim-hero-pan w-full h-full object-cover opacity-[0.14] dark:opacity-[0.12] mix-blend-multiply dark:mix-blend-screen"
+            className="anim-hero-pan w-full h-full object-cover opacity-[0.1] dark:opacity-[0.12] mix-blend-multiply dark:mix-blend-screen"
           />
         )}
-        <div className="anim-beam-drift absolute -top-32 right-[10%] w-[460px] h-[460px] rounded-full bg-sky-400/20 dark:bg-sky-500/12 blur-3xl" />
+        <div className="anim-beam-drift absolute -top-32 right-[12%] w-[520px] h-[520px] rounded-full bg-sky-400/18 dark:bg-sky-500/12 blur-3xl" />
         <div
-          className="anim-ambient-drift absolute -bottom-36 left-[35%] w-[420px] h-[420px] rounded-full bg-amber-300/25 dark:bg-amber-400/10 blur-3xl"
+          className="anim-ambient-drift absolute -bottom-36 left-[15%] w-[460px] h-[460px] rounded-full bg-amber-300/20 dark:bg-amber-400/10 blur-3xl"
           style={{ animationDelay: '3s' }}
         />
       </div>
 
-      {/* Right Column: Rich Layered Auth Workspace */}
-      <div className="relative z-10 lg:col-span-6 flex flex-col justify-between p-4 sm:p-6 lg:px-10 lg:py-7 gap-5">
+      {/* Full-Screen Centered Login Workspace */}
+      <div className="relative z-10 flex-1 flex flex-col justify-between p-4 sm:p-6 lg:px-10 lg:py-7 gap-5 max-w-5xl w-full mx-auto">
         {/* Top Portal Header */}
-        <header className="anim-enter-up flex items-center justify-between gap-2.5 sm:gap-4 rounded-2xl bg-white/70 dark:bg-slate-900/70 backdrop-blur-md border border-slate-300/60 dark:border-slate-700/60 px-3.5 py-2.5 shadow-xs">
+        <header className="anim-enter-up flex items-center justify-between gap-2.5 sm:gap-4 rounded-2xl bg-white/85 dark:bg-slate-900/75 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/60 px-3.5 sm:px-5 py-2.5 shadow-xs">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="relative w-11 h-11 flex items-center justify-center shrink-0">
               <span
@@ -404,7 +297,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
         </header>
 
         {/* Main Auth Stack */}
-        <main id="auth-panel" className="max-w-[520px] w-full mx-auto my-auto py-1 sm:py-3 space-y-4">
+        <main id="auth-panel" className="max-w-[560px] w-full mx-auto my-auto py-2 sm:py-4 space-y-4">
           {/* Editorial Hero Lead + Church Snapshot Strip */}
           <div className="anim-enter-up space-y-2" style={{ animationDelay: '50ms' }}>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#1B5EA8] dark:text-sky-400">
@@ -656,6 +549,17 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                               </>
                             )}
                           </button>
+                          {authSettingsUrl && (
+                            <a
+                              href={authSettingsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 text-[11px] font-semibold hover:bg-red-100/70 dark:hover:bg-red-950"
+                            >
+                              <span>افتح إعدادات الدومين في Firebase</span>
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
                         </div>
                       )}
                       {onGoogleRedirectSignIn && (
@@ -1058,413 +962,12 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
 
         {/* Quiet Footer */}
         <footer
-          className="anim-fade-in flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 pt-1"
+          className="anim-fade-in flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 pt-1 px-1"
           style={{ animationDelay: '220ms' }}
         >
           <span>كنيسة الملاك روفائيل · بوابة الخدام</span>
           <span>متابعة الحضور والافتقاد</span>
         </footer>
-      </div>
-
-      {/* Left Column: World-Class Deep Navy Sanctuary Showcase (Interactive Portal Sandbox + Visual Showcase) */}
-      <div className="flex lg:col-span-6 relative overflow-hidden bg-[#071730] flex-col justify-between p-5 sm:p-8 xl:p-11 text-white border-t lg:border-t-0 lg:border-r border-[#173663]">
-        {!archImgError ? (
-          <img
-            src={LOGIN_ARCH_IMAGE}
-            alt="كنيسة الملاك روفائيل"
-            referrerPolicy="no-referrer"
-            onError={() => setArchImgError(true)}
-            className="anim-hero-pan absolute inset-0 w-full h-full object-cover opacity-50"
-          />
-        ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-[#081C38] via-[#102E57] to-[#06142B]" />
-        )}
-
-        {/* Ambient Layered Navy Scrim & Sanctuary Light Glows */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#040E1F] via-[#071730]/85 to-[#071730]/70" />
-        <div
-          aria-hidden="true"
-          className="anim-ambient-drift absolute -top-24 -left-24 w-80 h-80 rounded-full bg-sky-500/20 blur-3xl pointer-events-none"
-        />
-        <div
-          aria-hidden="true"
-          className="anim-ambient-drift absolute -bottom-24 -right-24 w-80 h-80 rounded-full bg-amber-400/15 blur-3xl pointer-events-none"
-          style={{ animationDelay: '4s' }}
-        />
-
-        {/* Top Showcase Header */}
-        <div
-          className="anim-enter-up relative z-10 flex items-center justify-between gap-3"
-          style={{ animationDelay: '80ms' }}
-        >
-          <div className="space-y-0.5 min-w-0">
-            <div className="text-xs sm:text-sm font-semibold text-amber-300 truncate">
-              {church ? church.churchName : 'كنيسة الملاك روفائيل'}
-            </div>
-            <div className="text-[11px] text-slate-300 truncate">
-              {church
-                ? `كل يوم ${church.meetingDay} · ${church.meetingName}`
-                : 'بوابة متابعة الاجتماع الأسبوعي والافتقاد'}
-            </div>
-          </div>
-
-          <div className="anim-float-slow shrink-0">
-            <BrandMark className="w-10 h-10 sm:w-11 sm:h-11" />
-          </div>
-        </div>
-
-        {/* Middle Showcase: Editorial Headline + Interactive Live Sandbox + Capabilities Grid */}
-        <div className="relative z-10 space-y-5 my-auto py-5 sm:py-7 max-w-2xl w-full mx-auto">
-          <div className="anim-enter-up space-y-2" style={{ animationDelay: '130ms' }}>
-            <div className="text-[11px] font-semibold text-sky-300 flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5" />
-              <span>جرّب شكل البوابة التفاعلية من هنا</span>
-            </div>
-            <h2 className="font-display text-xl sm:text-2xl xl:text-[29px] font-bold leading-snug text-white">
-              كل متابعة الاجتماع والافتقاد في مكان واحد منظم للخدام
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed">
-              منصة متكاملة مصممة لأمين الخدمة والخدام لتسجيل حضور جامعيين وخارجيين وولاد وبنات بسرعة، ومتابعة كل مخدوم بمحبة واهتمام.
-            </p>
-          </div>
-
-          {/* Interactive 4-Tab Live Sandbox Preview */}
-          <div
-            className="anim-enter-up rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 p-3.5 sm:p-4 space-y-3.5 shadow-xl"
-            style={{ animationDelay: '180ms' }}
-          >
-            {/* Interactive Tabs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              {FEATURE_LIST.map((feat) => {
-                const isActive = feat.id === activeFeature;
-                return (
-                  <button
-                    key={feat.id}
-                    type="button"
-                    onClick={() => setActiveFeature(feat.id)}
-                    className={`btn-lift flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                      isActive
-                        ? 'bg-white text-[#081C38] shadow-sm'
-                        : 'bg-white/8 text-slate-200 hover:bg-white/15 border border-white/10'
-                    }`}
-                  >
-                    <span className="shrink-0">{feat.icon}</span>
-                    <span className="truncate">{feat.tabLabel}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Animated Interactive Preview Content */}
-            <div
-              key={currentFeature.id}
-              className="anim-view-enter rounded-xl bg-[#051226]/90 border border-white/12 p-3.5 sm:p-4 space-y-3"
-            >
-              <div className="flex items-start gap-3">
-                <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${currentFeature.accentClass}`}
-                >
-                  {currentFeature.icon}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-white leading-snug">
-                    {currentFeature.title}
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5 leading-relaxed">
-                    {currentFeature.subtitle}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 text-[11px] sm:text-xs text-slate-200">
-                {currentFeature.points.map((point) => (
-                  <div key={point} className="flex items-start gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>{point}</span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Interactive Live Controls inside each Feature Tab */}
-              <div className="pt-2.5 border-t border-white/10">
-                {currentFeature.id === 'attendance' && (
-                  <div className="bg-white/5 rounded-xl p-3 border border-white/10 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs">
-                        <span className="font-mono-tabular text-sky-300 ml-1.5">YM-104</span>
-                        <span className="font-bold text-white">كيرلس ماجد</span>
-                        <span className="text-slate-400 mx-1.5">·</span>
-                        <span className="text-slate-300 text-[11px]">جامعيين</span>
-                      </div>
-                      <span
-                        key={`${demoStatus}-${demoBumpTick}`}
-                        className={`anim-pop-in text-[11px] font-bold ${
-                          demoStatus === 'present'
-                            ? 'text-emerald-300'
-                            : demoStatus === 'excused'
-                            ? 'text-amber-300'
-                            : 'text-red-300'
-                        }`}
-                      >
-                        {demoStatus === 'present'
-                          ? 'تم الحضور'
-                          : demoStatus === 'excused'
-                          ? 'معتذر بملاحظة'
-                          : 'متسجل غائب'}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDemoStatus('present');
-                          setDemoBumpTick((t) => t + 1);
-                        }}
-                        className={`btn-lift inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
-                          demoStatus === 'present'
-                            ? 'bg-emerald-600 text-white shadow-xs anim-status-present'
-                            : 'bg-white/10 text-slate-200 hover:bg-white/15'
-                        }`}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>حاضر</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDemoStatus('excused');
-                          setDemoBumpTick((t) => t + 1);
-                        }}
-                        className={`btn-lift inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
-                          demoStatus === 'excused'
-                            ? 'bg-amber-600 text-white shadow-xs anim-status-excused'
-                            : 'bg-white/10 text-slate-200 hover:bg-white/15'
-                        }`}
-                      >
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>معتذر</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDemoStatus('absent');
-                          setDemoBumpTick((t) => t + 1);
-                        }}
-                        className={`btn-lift inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
-                          demoStatus === 'absent'
-                            ? 'bg-red-600 text-white shadow-xs anim-status-absent'
-                            : 'bg-white/10 text-slate-200 hover:bg-white/15'
-                        }`}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>غائب</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {currentFeature.id === 'visitation' && (
-                  <div className="bg-white/5 rounded-xl p-3 border border-white/10 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs">
-                        <div className="font-bold text-white">مريم جرجس · ولاد وبنات</div>
-                        <div className="text-amber-300 text-[11px]">
-                          غابت مرتين ورا بعض — محتاجة افتقاد
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 bg-white/10 p-1 rounded-lg">
-                        {(
-                          [
-                            ['whatsapp', 'واتساب'],
-                            ['call', 'مكالمة'],
-                            ['visit', 'زيارة'],
-                          ] as const
-                        ).map(([id, label]) => (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => setDemoChannel(id)}
-                            className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                              demoChannel === id
-                                ? 'bg-white text-[#081C38]'
-                                : 'text-slate-300 hover:text-white'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div
-                      key={demoChannel}
-                      className="anim-view-enter flex items-center gap-2 text-[11px] text-slate-200 bg-white/5 rounded-lg px-2.5 py-2"
-                    >
-                      {demoChannel === 'whatsapp' ? (
-                        <MessageCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      ) : demoChannel === 'call' ? (
-                        <Phone className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      ) : (
-                        <HeartHandshake className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                      )}
-                      <span>
-                        {demoChannel === 'whatsapp'
-                          ? '«سلام ونعمة يا مريم، افتقدناك جداً في اجتماع الشباب ومستنيينك الجمعة الجاية.»'
-                          : demoChannel === 'call'
-                          ? 'مكالمة اطمئنان مباشرة وتسجيل نتيجة الاتصال في ملف الافتقاد.'
-                          : 'ترتيب زيارة أسبوعية مع الخادم المسؤول وتسجيل الملاحظات.'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {currentFeature.id === 'members' && (
-                  <div className="bg-white/5 rounded-xl p-3 border border-white/10 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-[11px] text-sky-300">
-                        <QrCode className="w-3.5 h-3.5 shrink-0" />
-                        <span>اختر السنة الدراسية للمعاينة:</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {(['الكل', 'جامعيين', 'خارجيين', 'ولاد وبنات'] as const).map((grp) => (
-                          <button
-                            key={grp}
-                            type="button"
-                            onClick={() => setDemoGroup(grp)}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                              demoGroup === grp
-                                ? 'bg-white text-[#081C38]'
-                                : 'bg-white/10 text-slate-200 hover:bg-white/15'
-                            }`}
-                          >
-                            {grp}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="divide-y divide-white/10">
-                      {filteredDemoRoster.map((item) => (
-                        <div
-                          key={item.code}
-                          className="anim-view-enter py-1.5 flex items-center justify-between gap-2 text-[11px]"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-mono-tabular text-sky-300 shrink-0">
-                              {item.code}
-                            </span>
-                            <span className="font-semibold text-white truncate">{item.name}</span>
-                          </div>
-                          <span className="text-slate-300 shrink-0">{item.group}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {currentFeature.id === 'analytics' && (
-                  <div className="bg-white/5 rounded-xl p-3 border border-white/10 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="text-slate-200 font-semibold">
-                        {selectedWeek.label}:{' '}
-                        <strong className="font-mono-tabular text-emerald-300">
-                          {selectedWeek.rate}%
-                        </strong>{' '}
-                        ({selectedWeek.present} حاضر)
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-slate-300 font-semibold shrink-0">
-                        <Download className="w-3.5 h-3.5" />
-                        Excel جاهز
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-2 items-end h-14 pt-1">
-                      {DEMO_WEEKS.map((wk, idx) => {
-                        const active = idx === selectedWeekIndex;
-                        return (
-                          <button
-                            key={wk.label}
-                            type="button"
-                            onClick={() => setSelectedWeekIndex(idx)}
-                            className="h-full flex flex-col justify-end items-center gap-1 cursor-pointer group"
-                          >
-                            <div
-                              className={`anim-bar-grow w-full rounded-t-md transition-all ${
-                                active
-                                  ? 'bg-sky-400 shadow-xs'
-                                  : 'bg-emerald-400/55 group-hover:bg-emerald-400/80'
-                              }`}
-                              style={{ height: `${Math.max(24, wk.rate - 25)}%` }}
-                            />
-                            <span
-                              className={`text-[10px] whitespace-nowrap ${
-                                active ? 'text-white font-bold' : 'text-slate-400'
-                              }`}
-                            >
-                              {wk.label}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Capabilities Grid (2x2 across mobile, tablet & desktop) */}
-          <div
-            className="anim-enter-up grid grid-cols-2 gap-2.5 sm:gap-3"
-            style={{ animationDelay: '220ms' }}
-          >
-            <div className="p-3 sm:p-3.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 space-y-1.5 transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/15">
-              <div className="w-8 h-8 rounded-lg bg-white/12 flex items-center justify-center text-sky-200">
-                <Smartphone className="w-4 h-4" />
-              </div>
-              <div className="text-xs font-bold text-white">متطابق على كل الأجهزة</div>
-              <div className="text-[11px] text-slate-300 leading-relaxed">
-                نفس كل المميزات والوضوح على الموبايل والتابلت واللابتوب.
-              </div>
-            </div>
-
-            <div className="p-3 sm:p-3.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 space-y-1.5 transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/15">
-              <div className="w-8 h-8 rounded-lg bg-white/12 flex items-center justify-center text-emerald-300">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div className="text-xs font-bold text-white">أمان وقفل تلقائي</div>
-              <div className="text-[11px] text-slate-300 leading-relaxed">
-                باسورد خدام وقفل تلقائي لحماية خصوصية كل المخدومين.
-              </div>
-            </div>
-          </div>
-
-          {/* Mobile Return-to-Login Action (Handy on narrow screens after exploring showcase) */}
-          <div className="lg:hidden pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                document.getElementById('auth-panel')?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="btn-lift w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white cursor-pointer"
-            >
-              <ArrowUp className="w-3.5 h-3.5" />
-              <span>اطلع لتسجيل الدخول فوق</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom Verse / Service Spirit Footer */}
-        <div
-          className="anim-enter-up relative z-10 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-300"
-          style={{ animationDelay: '260ms' }}
-        >
-          <span>"اِفْتَقِدْ سَلاَمَةَ إِخْوَتِكَ" — كل مخدوم ليه مكان واهتمام</span>
-          <span className="font-mono-tabular text-sky-200/85 shrink-0">كنيسة الملاك روفائيل</span>
-        </div>
       </div>
     </div>
   );
