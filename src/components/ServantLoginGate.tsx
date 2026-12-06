@@ -344,56 +344,60 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
             style={{ animationDelay: '85ms' }}
           >
             <div
-              className={`rounded-xl px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
+              style={!stepOneDone ? { backgroundColor: '#081C38', color: '#ffffff' } : undefined}
+              className={`rounded-xl px-2.5 sm:px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
                 stepOneDone
-                  ? 'bg-emerald-950/90 dark:bg-emerald-950/75 border-emerald-500/50 text-emerald-100 shadow-xs'
-                  : 'bg-[#081C38] text-white border-[#1B5EA8] shadow-sm'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                  : 'bg-[#081C38] text-white border-[#081C38] shadow-sm'
               }`}
             >
-              <div className="text-[10px] opacity-80">المرحلة 1</div>
+              <div className={`text-[10px] ${stepOneDone ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-300'}`}>المرحلة 1</div>
               <div className="text-[11px] font-bold truncate mt-0.5">دخول بجوجل</div>
             </div>
 
             <div
-              className={`rounded-xl px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
+              style={isHoldingAfterGoogle || (user && !church) ? { backgroundColor: '#081C38', color: '#ffffff' } : undefined}
+              className={`rounded-xl px-2.5 sm:px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
                 isHoldingAfterGoogle || (user && !church)
                   ? 'bg-[#081C38] text-white border-sky-400 shadow-sm'
                   : stepTwoActive || unlockSuccess
-                  ? 'bg-emerald-950/90 dark:bg-emerald-950/75 border-emerald-500/50 text-emerald-100'
-                  : 'bg-white/70 dark:bg-slate-900/70 border-slate-300/70 dark:border-slate-700/70 text-slate-600 dark:text-slate-400'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-white/80 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
               }`}
             >
-              <div className="text-[10px] opacity-80">المرحلة 2</div>
+              <div className={`text-[10px] ${isHoldingAfterGoogle || (user && !church) ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>المرحلة 2</div>
               <div className="text-[11px] font-bold truncate mt-0.5">تجهيز اللوحة</div>
             </div>
 
             <div
-              className={`rounded-xl px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
+              style={stepTwoActive && !unlockSuccess ? { backgroundColor: '#081C38', color: '#ffffff' } : undefined}
+              className={`rounded-xl px-2.5 sm:px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
                 unlockSuccess
-                  ? 'bg-emerald-950/90 dark:bg-emerald-950/75 border-emerald-500/50 text-emerald-100'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
                   : stepTwoActive
                   ? 'bg-[#081C38] text-white border-amber-400 shadow-sm'
-                  : 'bg-white/70 dark:bg-slate-900/70 border-slate-300/70 dark:border-slate-700/70 text-slate-600 dark:text-slate-400'
+                  : 'bg-white/80 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
               }`}
             >
-              <div className="text-[10px] opacity-80">المرحلة 3</div>
+              <div className={`text-[10px] ${stepTwoActive && !unlockSuccess ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>المرحلة 3</div>
               <div className="text-[11px] font-bold truncate mt-0.5">رمز الأمان</div>
             </div>
           </div>
 
           {/* Main Elevated Frosted Glass Auth Card */}
           <div
-            className="anim-enter-scale relative bg-white/90 dark:bg-[#0A1930]/92 backdrop-blur-xl border border-slate-300/80 dark:border-slate-700/80 rounded-2xl shadow-xl overflow-hidden"
+            className="anim-enter-scale relative bg-white/95 dark:bg-[#0A1930]/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl overflow-hidden"
             style={{ animationDelay: '120ms' }}
           >
             {/* Top Signature Gradient Band */}
-            <div className="h-1.5 w-full bg-gradient-to-l from-[#081C38] via-[#1B5EA8] to-amber-500" />
+            <div className="h-1.5 w-full bg-gradient-to-l from-[#081C38] via-[#1B5EA8] to-amber-500" style={{ backgroundColor: '#1B5EA8' }} />
 
             {/* Organized 2-Step Progress Header */}
-            <div className="px-4 sm:px-6 pt-4 pb-3.5 bg-slate-100/85 dark:bg-slate-950/65 border-b border-slate-200/90 dark:border-slate-800 space-y-3">
+            <div className="px-4 sm:px-6 pt-4 pb-3.5 bg-slate-100/90 dark:bg-slate-950/70 border-b border-slate-200/90 dark:border-slate-800 space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
+                    style={{ backgroundColor: stepOneDone ? '#059669' : '#1B5EA8', color: '#ffffff' }}
                     className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold font-mono-tabular shrink-0 transition-all duration-300 ${
                       stepOneDone
                         ? 'bg-emerald-600 text-white scale-105 shadow-xs'
@@ -418,12 +422,13 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
 
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
+                    style={stepTwoActive || unlockSuccess ? { backgroundColor: unlockSuccess ? '#059669' : '#1B5EA8', color: '#ffffff' } : undefined}
                     className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold font-mono-tabular shrink-0 transition-all duration-300 ${
                       unlockSuccess
                         ? 'bg-emerald-600 text-white scale-105 shadow-xs'
                         : stepTwoActive
                         ? 'bg-[#1B5EA8] text-white shadow-xs'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                     }`}
                   >
                     {unlockSuccess ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : '2'}
@@ -436,7 +441,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                           ? 'text-emerald-700 dark:text-emerald-400'
                           : stepTwoActive
                           ? 'text-[#081C38] dark:text-slate-100'
-                          : 'text-slate-400 dark:text-slate-500'
+                          : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {unlockSuccess ? 'تم الدخول' : 'رمز التحقق'}
@@ -453,7 +458,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                       ? 'bg-emerald-600'
                       : 'bg-gradient-to-l from-[#1B5EA8] to-sky-400'
                   }`}
-                  style={{ width: `${progressPercent}%` }}
+                  style={{ width: `${progressPercent}%`, backgroundColor: unlockSuccess ? '#059669' : '#1B5EA8' }}
                 >
                   <div className="anim-shimmer-sweep absolute inset-0 bg-gradient-to-l from-transparent via-white/45 to-transparent" />
                 </div>
@@ -496,26 +501,26 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
               {/* STAGE B: Step 1 — Google Sign-In */}
               {activeStage === 'step-google' && (
                 <div key="step-google" className="anim-enter-up space-y-4">
-                  <div className="p-3.5 sm:p-4 rounded-xl bg-gradient-to-br from-[#081C38] to-[#11315E] text-white space-y-2.5 text-xs leading-relaxed shadow-sm">
-                    <div className="font-bold text-amber-300 text-xs flex items-center justify-between gap-2">
+                  <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs leading-relaxed shadow-2xs">
+                    <div className="font-bold text-[#081C38] dark:text-sky-300 text-xs flex items-center justify-between gap-2">
                       <span className="flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0" />
+                        <ShieldCheck className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400 shrink-0" />
                         <span>مميزات الدخول بحساب الخادم</span>
                       </span>
-                      <span className="text-[10px] text-slate-300 font-normal">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                         {DEFAULT_PASSCODE} مبدئياً
                       </span>
                     </div>
-                    <div className="flex items-start gap-2.5 text-slate-200">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2.5 text-slate-700 dark:text-slate-200">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                       <span>مزامنة فورية لكل قوائم جامعيين وخارجيين وولاد وبنات على السحابة.</span>
                     </div>
-                    <div className="flex items-start gap-2.5 text-slate-200">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2.5 text-slate-700 dark:text-slate-200">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                       <span>تفتح نفس اللوحة من الموبايل أو التابلت أو اللابتوب بنفس التنظيم.</span>
                     </div>
-                    <div className="flex items-start gap-2.5 text-slate-200">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2.5 text-slate-700 dark:text-slate-200">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                       <span>حماية إضافية برمز التحقق عشان بيانات المخدومين تفضل في أمان.</span>
                     </div>
                   </div>
@@ -583,17 +588,14 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                     type="button"
                     disabled={authLoading}
                     onClick={() => void onGoogleSignIn()}
-                    className="btn-lift group relative overflow-hidden w-full inline-flex items-center justify-center gap-3 px-5 py-3.5 rounded-xl bg-gradient-to-l from-[#081C38] via-[#133B70] to-[#1B5EA8] text-white text-sm font-semibold hover:brightness-110 transition-all disabled:opacity-60 cursor-pointer whitespace-nowrap min-h-[50px] shadow-md"
+                    style={{ backgroundColor: '#081C38', color: '#ffffff' }}
+                    className="btn-lift group relative overflow-hidden w-full inline-flex items-center justify-center gap-3 px-5 py-3.5 rounded-xl bg-[#081C38] hover:bg-[#112F5A] dark:bg-[#1B5EA8] dark:hover:bg-[#164E8D] text-white text-sm font-bold transition-all disabled:opacity-60 cursor-pointer whitespace-nowrap min-h-[50px] shadow-sm"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="anim-shimmer-sweep pointer-events-none absolute inset-0 bg-gradient-to-l from-transparent via-white/15 to-transparent"
-                    />
-                    <span className="relative z-10 w-6 h-6 rounded-md bg-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                    <span className="relative z-10 w-6 h-6 rounded-md bg-white flex items-center justify-center shrink-0 shadow-2xs">
                       <GoogleMark />
                     </span>
-                    <span className="relative z-10">متابعة بحساب جوجل</span>
-                    <ArrowLeft className="relative z-10 w-4 h-4 opacity-90 transition-transform duration-200 group-hover:-translate-x-1" />
+                    <span className="relative z-10 text-white font-bold text-sm">متابعة بحساب جوجل</span>
+                    <ArrowLeft className="relative z-10 w-4 h-4 text-white opacity-90 transition-transform duration-200 group-hover:-translate-x-1" />
                   </button>
 
                   <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
