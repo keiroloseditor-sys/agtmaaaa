@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Clock,
   Cloud,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -40,11 +41,13 @@ interface ServantLoginGateProps {
   church: Church | null;
   authLoading: boolean;
   authError: string | null;
+  unauthorizedDomainHost?: string | null;
   churchLoadError?: string | null;
   postGoogleHoldSeconds?: number;
   postGoogleTotalSeconds?: number;
   onRetryLoadChurch?: () => void;
   onGoogleSignIn: () => Promise<void>;
+  onGoogleRedirectSignIn?: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onUnlock: () => void;
   darkMode?: boolean;
@@ -189,11 +192,13 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
   church,
   authLoading,
   authError,
+  unauthorizedDomainHost,
   churchLoadError,
   postGoogleHoldSeconds = 0,
   postGoogleTotalSeconds = 15,
   onRetryLoadChurch,
   onGoogleSignIn,
+  onGoogleRedirectSignIn,
   onSignOut,
   onUnlock,
   darkMode = false,
@@ -209,6 +214,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
   const [archImgError, setArchImgError] = useState(false);
   const [bannerImgError, setBannerImgError] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   // Interactive showcase & FAQ state
   const [activeFeature, setActiveFeature] = useState<FeatureKey>('attendance');
@@ -621,8 +627,50 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                   </div>
 
                   {authError && (
-                    <div className="anim-shake p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-                      {authError}
+                    <div className="anim-shake p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-2.5 leading-relaxed">
+                      <div>{authError}</div>
+                      {unauthorizedDomainHost && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard
+                                ?.writeText(unauthorizedDomainHost)
+                                .then(() => {
+                                  setCopiedDomain(true);
+                                  window.setTimeout(() => setCopiedDomain(false), 2000);
+                                })
+                                .catch(() => {});
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                          >
+                            {copiedDomain ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>اتنسخ الدومين</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span dir="ltr">انسخ: {unauthorizedDomainHost}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                      {onGoogleRedirectSignIn && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            disabled={authLoading}
+                            onClick={() => void onGoogleRedirectSignIn()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300 text-[11px] font-semibold hover:bg-red-100/70 dark:hover:bg-red-950 cursor-pointer"
+                          >
+                            <span>الدخول بالتحويل المباشر (بدون نافذة منبثقة)</span>
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 

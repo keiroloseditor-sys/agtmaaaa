@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
+import firebaseConfig from '../firebase-applet-config.json';
 import {
   CalendarCheck,
   Check,
@@ -67,12 +75,128 @@ function pickVariableLoadingSeconds(): number {
   return VARIABLE_POST_GOOGLE_DURATIONS[idx];
 }
 
+function isEmbeddedInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function detectInAppBrowser(): boolean {
+  try {
+    const ua = navigator.userAgent || '';
+    return /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Messenger|Telegram|Line|Snapchat|TikTok|; wv\)/i.test(
+      ua
+    );
+  } catch {
+    return false;
+  }
+}
+
+function formatGoogleAuthError(err: unknown): {
+  code: string;
+  message: string;
+  unauthorizedDomainHost: string | null;
+} {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const currentHost =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'الدومين الحالي';
+
+  if (code === 'auth/unauthorized-domain' || rawMessage.includes('unauthorized-domain')) {
+    return {
+      code,
+      unauthorizedDomainHost: currentHost,
+      message: `جوجل وFirebase رفضوا الدخول لأن الدومين (${currentHost}) مش متضاف في قائمة النطاقات المسموح بها (Authorized Domains) للمشروع (${firebaseConfig.projectId}). ضيف الدومين في Firebase Console > Authentication > Settings > Authorized domains وجرب تاني.`,
+    };
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return {
+      code,
+      unauthorizedDomainHost: null,
+      message:
+        'المتصفح منع فتح نافذة تسجيل دخول جوجل. اسمح بفتح النوافذ المنبثقة (Pop-ups) للموقع أو اضغط على زر الدخول بالتحويل المباشر تحت.',
+    };
+  }
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      code,
+      unauthorizedDomainHost: null,
+      message:
+        'اتقفلت نافذة اختيار حساب جوجل قبل ما الدخول يكمل. اضغط "متابعة بحساب جوجل" وكمّل اختيار الإيميل.',
+    };
+  }
+
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return {
+      code,
+      unauthorizedDomainHost: null,
+      message:
+        'المتصفح أو وضع التصفح الحالي مانع نافذة تسجيل الدخول. اتأكد إن الموقع شغال بـ https:// وافتحه في Chrome أو Safari.',
+    };
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return {
+      code,
+      unauthorizedDomainHost: null,
+      message:
+        'مفيش اتصال مستقر بسيرفرات جوجل. اتأكد من الإنترنت ومن شهادة الأمان HTTPS على الاستضافة وحاول تاني.',
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      unauthorizedDomainHost: null,
+      message:
+        'تسجيل الدخول بحساب جوجل مش متفعل في Firebase Authentication > Sign-in method للمشروع.',
+    };
+  }
+
+  if (
+    code === 'auth/invalid-api-key' ||
+    code === 'auth/app-not-authorized' ||
+    rawMessage.includes('access_denied')
+  ) {
+    return {
+      code,
+      unauthorizedDomainHost: null,
+      message:
+        'في رفض من إعدادات Google OAuth أو تقييد مفتاح المشروع (لو شاشة OAuth Consent Screen في وضع Testing أو مفتاح API مقيد بدومينات تانية).',
+    };
+  }
+
+  if (code === 'auth/user-disabled') {
+    return {
+      code,
+      unauthorizedDomainHost: null,
+      message: 'حساب جوجل ده متوقف في إعدادات Firebase Authentication.',
+    };
+  }
+
+  return {
+    code,
+    unauthorizedDomainHost: null,
+    message: rawMessage || 'معرفناش نسجل دخول بحساب جوجل، جرب تاني لو سمحت.',
+  };
+}
+
 function MainApp() {
   const { showToast } = useActionToast();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [unauthorizedDomainHost, setUnauthorizedDomainHost] = useState<string | null>(null);
 
   const [church, setChurch] = useState<Church | null>(null);
   const [churchLoadError, setChurchLoadError] = useState<string | null>(null);
@@ -137,6 +261,21 @@ function MainApp() {
   }, [darkMode]);
 
   useEffect(() => {
+    let mounted = true;
+    getRedirectResult(auth)
+      .then((result) => {
+        if (!mounted || !result?.user) return;
+        const waitSeconds = pickVariableLoadingSeconds();
+        setPostGoogleTotalSeconds(waitSeconds);
+        setPostGoogleHoldSeconds(waitSeconds);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const formatted = formatGoogleAuthError(err);
+        setAuthError(formatted.message);
+        setUnauthorizedDomainHost(formatted.unauthorizedDomainHost);
+      });
+
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -151,7 +290,10 @@ function MainApp() {
         setUnlocked(false);
       }
     });
-    return () => unsub();
+    return () => {
+      mounted = false;
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -239,16 +381,56 @@ function MainApp() {
   const handleGoogleSignIn = useCallback(async () => {
     setAuthLoading(true);
     setAuthError(null);
+    setUnauthorizedDomainHost(null);
+
+    if (detectInAppBrowser()) {
+      setAuthError(
+        'جوجل بيرفض تسجيل الدخول جوه متصفح واتساب أو فيسبوك أو انستجرام. افتح اللينك في متصفح Chrome أو Safari بره التطبيق عشان يدخلك بحساب جوجل.'
+      );
+      setAuthLoading(false);
+      return;
+    }
+
     try {
       await signInWithPopup(auth, googleProvider);
       const waitSeconds = pickVariableLoadingSeconds();
       setPostGoogleTotalSeconds(waitSeconds);
       setPostGoogleHoldSeconds(waitSeconds);
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'معرفناش نسجل دخول، جرب تاني لو سمحت.'
-      );
+      const formatted = formatGoogleAuthError(err);
+      if (
+        (formatted.code === 'auth/popup-blocked' ||
+          formatted.code === 'auth/operation-not-supported-in-this-environment') &&
+        !isEmbeddedInIframe()
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          const redirectFormatted = formatGoogleAuthError(redirectErr);
+          setAuthError(redirectFormatted.message);
+          setUnauthorizedDomainHost(redirectFormatted.unauthorizedDomainHost);
+          return;
+        }
+      }
+      setAuthError(formatted.message);
+      setUnauthorizedDomainHost(formatted.unauthorizedDomainHost);
     } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleGoogleRedirectSignIn = useCallback(async () => {
+    if (isEmbeddedInIframe()) return;
+    setAuthLoading(true);
+    setAuthError(null);
+    setUnauthorizedDomainHost(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const formatted = formatGoogleAuthError(err);
+      setAuthError(formatted.message);
+      setUnauthorizedDomainHost(formatted.unauthorizedDomainHost);
       setAuthLoading(false);
     }
   }, []);
@@ -507,11 +689,15 @@ function MainApp() {
         church={church}
         authLoading={authLoading}
         authError={authError}
+        unauthorizedDomainHost={unauthorizedDomainHost}
         churchLoadError={churchLoadError}
         postGoogleHoldSeconds={postGoogleHoldSeconds}
         postGoogleTotalSeconds={postGoogleTotalSeconds}
         onRetryLoadChurch={() => setChurchRetryKey((k) => k + 1)}
         onGoogleSignIn={handleGoogleSignIn}
+        onGoogleRedirectSignIn={
+          !isEmbeddedInIframe() && !unauthorizedDomainHost ? handleGoogleRedirectSignIn : undefined
+        }
         onSignOut={handleSignOut}
         onUnlock={handleUnlock}
         darkMode={darkMode}
