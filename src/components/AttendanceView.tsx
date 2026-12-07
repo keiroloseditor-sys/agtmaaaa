@@ -15,7 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import { useActionToast } from './ActionToast';
-import { exportToCsv, formatArabicDate, getTodayIso } from '../lib/utils';
+import {
+  CHURCH_AREAS,
+  ChurchArea,
+  exportToCsv,
+  extractMemberArea,
+  formatArabicDate,
+  getTodayIso,
+} from '../lib/utils';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   bulkMarkAttendance,
@@ -54,6 +61,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>('all');
   const [groupFilter, setGroupFilter] = useState<string>('all');
+  const [areaFilter, setAreaFilter] = useState<'all' | ChurchArea>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | AttendanceStatus | 'unmarked'>('all');
 
   const [quickCode, setQuickCode] = useState('');
@@ -126,6 +134,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return activeMembers.filter((m) => {
       if (genderFilter !== 'all' && m.gender !== genderFilter) return false;
       if (groupFilter !== 'all' && m.group !== groupFilter) return false;
+      const area = extractMemberArea(m.address);
+      if (areaFilter !== 'all' && area !== areaFilter) return false;
       const rec = sessionAttendanceMap.get(m.id);
       if (statusFilter === 'unmarked' && rec) return false;
       if (
@@ -139,12 +149,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         return (
           m.fullName.toLowerCase().includes(q) ||
           m.memberCode.toLowerCase().includes(q) ||
-          m.phone.includes(q)
+          m.phone.includes(q) ||
+          area.toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [activeMembers, genderFilter, groupFilter, statusFilter, searchQuery, sessionAttendanceMap]);
+  }, [activeMembers, genderFilter, groupFilter, areaFilter, statusFilter, searchQuery, sessionAttendanceMap]);
 
   const isOwner =
     church.ownerId === user.uid || user.email === BOOTSTRAPPED_ADMIN_EMAIL;
@@ -261,7 +272,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
   const handleExportSessionCsv = () => {
     if (!activeSession) return;
-    const headers = ['الكود', 'الاسم بالكامل', 'النوع', 'الأسرة', 'الحالة', 'ملاحظة'];
+    const headers = ['الكود', 'الاسم بالكامل', 'النوع', 'الأسرة', 'المنطقة', 'الحالة', 'ملاحظة'];
     const statusLabels: Record<AttendanceStatus, string> = {
       present: 'حاضر',
       absent: 'غائب',
@@ -274,6 +285,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         m.fullName,
         m.gender === 'male' ? 'شاب' : 'بنت',
         m.group,
+        extractMemberArea(m.address),
         rec ? statusLabels[rec.status] : 'لسه متسجلش',
         rec?.note || '',
       ];
@@ -576,9 +588,24 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 className="flex-1 sm:flex-initial min-w-[130px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
               >
                 <option value="all">كل الأسَر والمراحل</option>
-                {church.groups.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
+                {church.groups
+                  .filter((g) => g !== 'ولاد وبنات')
+                  .map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+              </select>
+
+              <select
+                value={areaFilter}
+                onChange={(e) => setAreaFilter(e.target.value as 'all' | ChurchArea)}
+                className="flex-1 sm:flex-initial min-w-[155px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+              >
+                <option value="all">كل المناطق</option>
+                {CHURCH_AREAS.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
                   </option>
                 ))}
               </select>
@@ -657,8 +684,20 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         <span>{member.gender === 'male' ? 'شاب' : 'بنت'}</span>
+                        {member.gender === 'male' && member.isDeacon && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-[#1B5EA8] dark:text-sky-400 font-semibold">
+                              شماس
+                            </span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span>{member.group}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-teal-700 dark:text-teal-400 font-medium">
+                          {extractMemberArea(member.address)}
+                        </span>
                         {rec?.note && (
                           <>
                             <span aria-hidden="true">·</span>

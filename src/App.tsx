@@ -10,6 +10,7 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   CalendarCheck,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronsUpDown,
@@ -36,10 +37,12 @@ import { BrandMark } from './components/BrandMark';
 import { DashboardView } from './components/DashboardView';
 import { DeveloperSignature } from './components/DeveloperSignature';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { MemberProfilePage } from './components/MemberProfilePage';
 import { MembersView } from './components/MembersView';
 import { ServantLoginGate } from './components/ServantLoginGate';
 import { SettingsView } from './components/SettingsView';
 import { VisitationView } from './components/VisitationView';
+import { WeeklyAndAreaBoard } from './components/WeeklyAndAreaBoard';
 import { auth, googleProvider } from './lib/firebase';
 import {
   buildWhatsappLink,
@@ -219,6 +222,7 @@ function MainApp() {
 
   const [unlocked, setUnlocked] = useState(false);
   const [currentView, setCurrentView] = useState<AppView>('dashboard');
+  const [selectedProfileMemberId, setSelectedProfileMemberId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [portalGroupOpen, setPortalGroupOpen] = useState(true);
@@ -633,6 +637,13 @@ function MainApp() {
         badgeTone: 'emerald' as const,
       },
       {
+        id: 'weekly_report' as AppView,
+        label: 'سجل الأسابيع والمناطق',
+        icon: <CalendarDays className="w-4 h-4" />,
+        badge: sessions.length > 0 ? String(sessions.length) : null,
+        badgeTone: 'slate' as const,
+      },
+      {
         id: 'members' as AppView,
         label: 'الشباب والبنات',
         icon: <Users className="w-4 h-4" />,
@@ -647,11 +658,20 @@ function MainApp() {
         badgeTone: 'slate' as const,
       },
     ],
-    [latestAttendanceRate, activeMemberCount]
+    [latestAttendanceRate, sessions.length, activeMemberCount]
   );
 
-  const currentTitle =
-    [...portalNavItems, ...serviceNavItems].find((n) => n.id === currentView)?.label || 'الرئيسية';
+  const selectedProfileMember = useMemo(
+    () =>
+      selectedProfileMemberId
+        ? members.find((m) => m.id === selectedProfileMemberId) || null
+        : null,
+    [members, selectedProfileMemberId]
+  );
+
+  const currentTitle = selectedProfileMember
+    ? `ملف: ${selectedProfileMember.fullName}`
+    : [...portalNavItems, ...serviceNavItems].find((n) => n.id === currentView)?.label || 'الرئيسية';
 
   const servantDisplayName = user?.displayName || church?.leadServantName || 'خادم الاجتماع';
   const servantInitial = servantDisplayName.trim().charAt(0);
@@ -771,6 +791,7 @@ function MainApp() {
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      setSelectedProfileMemberId(null);
                       setCurrentView(item.id);
                       if (isMobile) setMobileMenuOpen(false);
                     }}
@@ -842,6 +863,7 @@ function MainApp() {
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      setSelectedProfileMemberId(null);
                       setCurrentView(item.id);
                       if (isMobile) setMobileMenuOpen(false);
                     }}
@@ -1107,67 +1129,109 @@ function MainApp() {
 
         {/* Viewport Content */}
         <main className="flex-1 p-3 sm:p-5 lg:p-7 max-w-[1380px] w-full mx-auto">
-          <div key={currentView} className="anim-view-enter">
-            {currentView === 'dashboard' && (
-              <DashboardView
+          <div
+            key={selectedProfileMember ? `profile-${selectedProfileMember.id}` : currentView}
+            className="anim-view-enter"
+          >
+            {selectedProfileMember ? (
+              <MemberProfilePage
                 church={church}
-                user={user}
+                member={selectedProfileMember}
                 members={members}
                 sessions={sessions}
                 attendance={attendance}
                 visitations={visitations}
-                onNavigate={setCurrentView}
+                onBack={() => setSelectedProfileMemberId(null)}
                 onQuickVisitation={openVisitationModal}
-                onSeedSampleData={handleSeedSampleData}
-                seeding={seeding}
               />
-            )}
+            ) : (
+              <>
+                {currentView === 'dashboard' && (
+                  <DashboardView
+                    church={church}
+                    user={user}
+                    members={members}
+                    sessions={sessions}
+                    attendance={attendance}
+                    visitations={visitations}
+                    onNavigate={(view) => {
+                      setSelectedProfileMemberId(null);
+                      setCurrentView(view);
+                    }}
+                    onQuickVisitation={openVisitationModal}
+                    onSeedSampleData={handleSeedSampleData}
+                    seeding={seeding}
+                  />
+                )}
 
-            {currentView === 'attendance' && (
-              <AttendanceView
-                church={church}
-                user={user}
-                members={members}
-                sessions={sessions}
-                attendance={attendance}
-                onNavigateToMembers={() => setCurrentView('members')}
-              />
-            )}
+                {currentView === 'attendance' && (
+                  <AttendanceView
+                    church={church}
+                    user={user}
+                    members={members}
+                    sessions={sessions}
+                    attendance={attendance}
+                    onNavigateToMembers={() => {
+                      setSelectedProfileMemberId(null);
+                      setCurrentView('members');
+                    }}
+                  />
+                )}
 
-            {currentView === 'members' && (
-              <MembersView
-                church={church}
-                members={members}
-                sessions={sessions}
-                attendance={attendance}
-                visitations={visitations}
-                onQuickVisitation={openVisitationModal}
-                onSeedSampleData={handleSeedSampleData}
-                seeding={seeding}
-              />
-            )}
+                {currentView === 'weekly_report' && (
+                  <WeeklyAndAreaBoard
+                    church={church}
+                    members={members}
+                    sessions={sessions}
+                    attendance={attendance}
+                    onNavigate={(view) => {
+                      setSelectedProfileMemberId(null);
+                      setCurrentView(view);
+                    }}
+                    onOpenMemberProfile={(id) => {
+                      setSelectedProfileMemberId(id);
+                    }}
+                  />
+                )}
 
-            {currentView === 'visitations' && (
-              <VisitationView
-                church={church}
-                members={members}
-                sessions={sessions}
-                attendance={attendance}
-                visitations={visitations}
-                onOpenNewVisitation={openVisitationModal}
-              />
-            )}
+                {currentView === 'members' && (
+                  <MembersView
+                    church={church}
+                    members={members}
+                    sessions={sessions}
+                    attendance={attendance}
+                    onOpenMemberProfile={(id) => {
+                      setSelectedProfileMemberId(id);
+                      setCurrentView('members');
+                    }}
+                    onSeedSampleData={handleSeedSampleData}
+                    seeding={seeding}
+                  />
+                )}
 
-            {currentView === 'settings' && (
-              <SettingsView
-                church={church}
-                user={user}
-                members={members}
-                sessions={sessions}
-                attendance={attendance}
-                visitations={visitations}
-                onLockNow={handleLockNow}
-              />
+                {currentView === 'visitations' && (
+                  <VisitationView
+                    church={church}
+                    members={members}
+                    sessions={sessions}
+                    attendance={attendance}
+                    visitations={visitations}
+                    onOpenNewVisitation={openVisitationModal}
+                  />
+                )}
+
+                {currentView === 'settings' && (
+                  <SettingsView
+                    church={church}
+                    user={user}
+                    members={members}
+                    sessions={sessions}
+                    attendance={attendance}
+                    visitations={visitations}
+                    onLockNow={handleLockNow}
+                  />
+                )}
+              </>
             )}
           </div>
         </main>
@@ -1223,8 +1287,16 @@ function MainApp() {
                       key={m.id}
                       className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40"
                     >
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickSearchOpen(false);
+                          setSelectedProfileMemberId(m.id);
+                          setCurrentView('members');
+                        }}
+                        className="min-w-0 flex-1 text-right cursor-pointer group"
+                      >
+                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate group-hover:text-[#1B5EA8] dark:group-hover:text-sky-400">
                           {m.fullName}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
@@ -1232,7 +1304,7 @@ function MainApp() {
                           <span aria-hidden="true">·</span>
                           <span>{m.group}</span>
                         </div>
-                      </div>
+                      </button>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {m.phone && (
                           <a
@@ -1279,6 +1351,7 @@ function MainApp() {
                 type="button"
                 onClick={() => {
                   setQuickSearchOpen(false);
+                  setSelectedProfileMemberId(null);
                   setCurrentView('members');
                 }}
                 className="text-[#1B5EA8] dark:text-sky-400 font-semibold hover:underline cursor-pointer"

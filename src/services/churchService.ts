@@ -3,12 +3,13 @@ import {
   collection,
   deleteDoc,
   doc,
+  DocumentData,
   getDoc,
-  getDocFromServer,
   getDocs,
-  getDocsFromServer,
   onSnapshot,
+  Query,
   query,
+  QuerySnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -30,7 +31,8 @@ export const BOOTSTRAPPED_ADMIN_EMAIL = 'keiroloseditor@gmail.com';
 export const PREAUTHORIZED_SERVANT_EMAILS = ['minaadlyadly123@gmail.com'] as const;
 export const DEFAULT_PASSCODE = '2026';
 export const DEFAULT_CHURCH_NAME = 'كنيسة الملاك روفائيل';
-export const DEFAULT_GROUPS = ['جامعيين', 'خارجيين', 'ولاد وبنات'];
+export const DEFAULT_MEETING_DAY = 'الخميس';
+export const DEFAULT_GROUPS = ['جامعيين', 'خريجين'];
 
 function isPreAuthorizedServant(email: string): boolean {
   const normalized = email.trim().toLowerCase();
@@ -55,10 +57,14 @@ const LEGACY_DEFAULT_GROUPS = [
 
 async function normalizeChurchDefaults(church: Church, currentUserEmail?: string): Promise<Church> {
   const needsNameMigration = LEGACY_DEFAULT_CHURCH_NAMES.has(church.churchName);
+  const needsDayMigration = church.meetingDay === 'الجمعة';
+  const hasRemovedMixedGroup =
+    Array.isArray(church.groups) && church.groups.includes('ولاد وبنات');
   const needsGroupsMigration =
-    Array.isArray(church.groups) &&
-    church.groups.length === LEGACY_DEFAULT_GROUPS.length &&
-    LEGACY_DEFAULT_GROUPS.every((g) => church.groups.includes(g));
+    hasRemovedMixedGroup ||
+    (Array.isArray(church.groups) &&
+      church.groups.length === LEGACY_DEFAULT_GROUPS.length &&
+      LEGACY_DEFAULT_GROUPS.every((g) => church.groups.includes(g)));
 
   const normalizedEmail = (currentUserEmail || '').trim().toLowerCase();
   const canManageServants =
@@ -69,7 +75,7 @@ async function normalizeChurchDefaults(church: Church, currentUserEmail?: string
     : [];
   const needsServantSync = missingServants.length > 0 && church.servantEmails.length < 20;
 
-  if (!needsNameMigration && !needsGroupsMigration && !needsServantSync) {
+  if (!needsNameMigration && !needsDayMigration && !needsGroupsMigration && !needsServantSync) {
     return church;
   }
 
@@ -82,9 +88,20 @@ async function normalizeChurchDefaults(church: Church, currentUserEmail?: string
     patch.churchName = DEFAULT_CHURCH_NAME;
     nextChurch.churchName = DEFAULT_CHURCH_NAME;
   }
+  if (needsDayMigration) {
+    patch.meetingDay = DEFAULT_MEETING_DAY;
+    nextChurch.meetingDay = DEFAULT_MEETING_DAY;
+  }
   if (needsGroupsMigration) {
-    patch.groups = DEFAULT_GROUPS;
-    nextChurch.groups = [...DEFAULT_GROUPS];
+    const cleanedGroups = Array.isArray(church.groups)
+      ? church.groups.filter((g) => g !== 'ولاد وبنات' && !LEGACY_DEFAULT_GROUPS.includes(g))
+      : [];
+    const migratedGroups =
+      cleanedGroups.length > 0 && !LEGACY_DEFAULT_GROUPS.every((g) => church.groups.includes(g))
+        ? cleanedGroups
+        : [...DEFAULT_GROUPS];
+    patch.groups = migratedGroups;
+    nextChurch.groups = migratedGroups;
   }
   if (needsServantSync) {
     const mergedServants = Array.from(
@@ -121,6 +138,50 @@ function buildScopedQuery(
   return query(colRef, where('servantEmails', 'array-contains', email));
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code.endsWith('/unavailable') ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore') ||
+    msg.includes('failed to get document') ||
+    msg.includes('offline')
+  );
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (!isTransientOfflineError(error) || attempt === maxAttempts) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 700));
+    }
+  }
+  throw lastError;
+}
+
+async function getDocsVerified(
+  q: Query<DocumentData, DocumentData>
+): Promise<QuerySnapshot<DocumentData, DocumentData>> {
+  return withTransientRetry(async () => {
+    const snap = await getDocs(q);
+    if (snap.empty && snap.metadata.fromCache) {
+      throw new Error('Could not reach Cloud Firestore backend while loading church');
+    }
+    return snap;
+  });
+}
+
 export async function findOrCreateChurchForUser(
   user: User,
   requestedChurchId?: string | null
@@ -130,7 +191,9 @@ export async function findOrCreateChurchForUser(
   if (requestedChurchId && /^[a-zA-Z0-9_\-]+$/.test(requestedChurchId)) {
     const path = `churches/${requestedChurchId}`;
     try {
-      const snap = await getDocFromServer(doc(db, 'churches', requestedChurchId));
+      const snap = await withTransientRetry(() =>
+        getDoc(doc(db, 'churches', requestedChurchId))
+      );
       if (snap.exists()) {
         return normalizeChurchDefaults(
           {
@@ -152,7 +215,7 @@ export async function findOrCreateChurchForUser(
       collection(db, 'churches'),
       where('servantEmails', 'array-contains', email)
     );
-    const snap = await getDocsFromServer(q);
+    const snap = await getDocsVerified(q);
     if (!snap.empty) {
       const first = snap.docs[0];
       return normalizeChurchDefaults(
@@ -169,7 +232,7 @@ export async function findOrCreateChurchForUser(
         collection(db, 'churches'),
         where('ownerEmail', '==', BOOTSTRAPPED_ADMIN_EMAIL)
       );
-      const sharedSnap = await getDocsFromServer(sharedQ);
+      const sharedSnap = await getDocsVerified(sharedQ);
       if (!sharedSnap.empty) {
         const mainChurch = sharedSnap.docs[0];
         return normalizeChurchDefaults(
@@ -196,7 +259,7 @@ export async function findOrCreateChurchForUser(
     ownerEmail: email,
     churchName: DEFAULT_CHURCH_NAME,
     meetingName: 'اجتماع الشباب والشابات',
-    meetingDay: 'الجمعة',
+    meetingDay: DEFAULT_MEETING_DAY,
     leadServantName: safeLeadName,
     passcodeHash,
     requirePasscode: true,
@@ -342,6 +405,7 @@ export async function addMember(
       assignedServant: payload.assignedServant.trim().slice(0, 100),
       notes: payload.notes.trim().slice(0, 500),
       active: payload.active,
+      isDeacon: payload.gender === 'male' ? Boolean(payload.isDeacon) : false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -370,6 +434,7 @@ export async function updateMember(
       assignedServant: payload.assignedServant.trim().slice(0, 100),
       notes: payload.notes.trim().slice(0, 500),
       active: payload.active,
+      isDeacon: payload.gender === 'male' ? Boolean(payload.isDeacon) : false,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -680,6 +745,7 @@ export async function seedStarterChurchData(
     confessionFather: string;
     assignedServant: string;
     notes: string;
+    isDeacon?: boolean;
   }> = [
     {
       id: 'sample_m1',
@@ -689,10 +755,11 @@ export async function seedStarterChurchData(
       phone: '01223456701',
       birthDate: upcomingBday1,
       group: church.groups[0] || 'جامعيين',
-      address: 'شبرا - شارع الترعة',
+      address: 'منطقة التقسيم والكنيسة',
       confessionFather: 'أبونا يوحنا',
       assignedServant: 'أ. بيشوي عادل',
       notes: 'منسق فريق الترانيم في الاجتماع',
+      isDeacon: true,
     },
     {
       id: 'sample_m2',
@@ -702,7 +769,7 @@ export async function seedStarterChurchData(
       phone: '01223456702',
       birthDate: '2003-08-14',
       group: church.groups[0] || 'جامعيين',
-      address: 'مصر الجديدة - روكسي',
+      address: 'منطقة الملكة',
       confessionFather: 'أبونا بولس',
       assignedServant: 'تاسوني مريم',
       notes: 'مشاركة نشطة في خدمة إخوة الرب',
@@ -715,10 +782,11 @@ export async function seedStarterChurchData(
       phone: '01223456703',
       birthDate: '2002-05-22',
       group: church.groups[0] || 'جامعيين',
-      address: 'الزيتون - ميدان ابن سندر',
+      address: 'منطقة عبد العال 1 و2',
       confessionFather: 'أبونا يوحنا',
       assignedServant: 'أ. بيشوي عادل',
       notes: 'محتاج تشجيع ومكالمة افتقاد عشان عنده امتحانات',
+      isDeacon: false,
     },
     {
       id: 'sample_m4',
@@ -727,8 +795,8 @@ export async function seedStarterChurchData(
       memberCode: 'YM-104',
       phone: '01223456704',
       birthDate: upcomingBday2,
-      group: church.groups[2] || 'ولاد وبنات',
-      address: 'شبرا - مسرة',
+      group: church.groups[0] || 'جامعيين',
+      address: 'منطقة التقسيم والكنيسة',
       confessionFather: 'أبونا مرقس',
       assignedServant: 'تاسوني سارة',
       notes: '',
@@ -740,11 +808,12 @@ export async function seedStarterChurchData(
       memberCode: 'YM-105',
       phone: '01223456705',
       birthDate: '2007-11-03',
-      group: church.groups[2] || 'ولاد وبنات',
-      address: 'العباسية',
+      group: church.groups[0] || 'جامعيين',
+      address: 'منطقة أبو زيد',
       confessionFather: 'أبونا مرقس',
       assignedServant: 'أ. مينا سمير',
       notes: 'مواظب في الاجتماع',
+      isDeacon: true,
     },
     {
       id: 'sample_m6',
@@ -753,8 +822,8 @@ export async function seedStarterChurchData(
       memberCode: 'YM-106',
       phone: '01223456706',
       birthDate: '2007-02-19',
-      group: church.groups[2] || 'ولاد وبنات',
-      address: 'حدائق القبة',
+      group: church.groups[1] || 'خريجين',
+      address: 'منطقة عبد العال 1 و2',
       confessionFather: 'أبونا بولس',
       assignedServant: 'تاسوني مريم',
       notes: 'غايبة آخر أسبوعين لظروف عائلية',
@@ -766,11 +835,12 @@ export async function seedStarterChurchData(
       memberCode: 'YM-107',
       phone: '01223456707',
       birthDate: '1999-09-28',
-      group: church.groups[1] || 'خارجيين',
-      address: 'مدينة نصر',
+      group: church.groups[1] || 'خريجين',
+      address: 'منطقة الملكة',
       confessionFather: 'أبونا يوحنا',
       assignedServant: 'أ. بيشوي عادل',
       notes: 'مهندس برمجيات - يخدم في التنظيم',
+      isDeacon: false,
     },
     {
       id: 'sample_m8',
@@ -779,8 +849,8 @@ export async function seedStarterChurchData(
       memberCode: 'YM-108',
       phone: '01223456708',
       birthDate: '2000-04-12',
-      group: church.groups[1] || 'خارجيين',
-      address: 'المعادي',
+      group: church.groups[1] || 'خريجين',
+      address: 'خارج المناطق دي',
       confessionFather: 'أبونا مرقس',
       assignedServant: 'تاسوني سارة',
       notes: '',
@@ -793,10 +863,11 @@ export async function seedStarterChurchData(
       phone: '01223456709',
       birthDate: '2004-06-15',
       group: church.groups[0] || 'جامعيين',
-      address: 'شبرا - الخلفاوي',
+      address: 'منطقة أبو زيد',
       confessionFather: 'أبونا بولس',
       assignedServant: 'أ. مينا سمير',
       notes: '',
+      isDeacon: false,
     },
     {
       id: 'sample_m10',
@@ -805,8 +876,8 @@ export async function seedStarterChurchData(
       memberCode: 'YM-110',
       phone: '01223456710',
       birthDate: '2005-01-30',
-      group: church.groups[1] || 'خارجيين',
-      address: 'مصر الجديدة',
+      group: church.groups[1] || 'خريجين',
+      address: 'خارج المناطق دي',
       confessionFather: 'أبونا يوحنا',
       assignedServant: 'تاسوني مريم',
       notes: '',
@@ -864,6 +935,7 @@ export async function seedStarterChurchData(
       assignedServant: m.assignedServant,
       notes: m.notes,
       active: true,
+      isDeacon: m.gender === 'male' ? Boolean(m.isDeacon) : false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -883,7 +955,11 @@ export async function seedStarterChurchData(
       updatedAt: serverTimestamp(),
     });
   }
-  await batch1.commit();
+  try {
+    await batch1.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `churches/${church.id}`);
+  }
 
   const statusMatrix: Record<string, AttendanceStatus[]> = {
     sample_m1: ['present', 'present', 'present', 'present'],
@@ -949,6 +1025,10 @@ export async function seedStarterChurchData(
     updatedAt: serverTimestamp(),
   });
 
-  await batch2.commit();
+  try {
+    await batch2.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `churches/${church.id}`);
+  }
 }
 

@@ -57,6 +57,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [church.churchName]);
   const [meetingName, setMeetingName] = useState(church.meetingName);
   const [meetingDay, setMeetingDay] = useState(church.meetingDay);
+  useEffect(() => {
+    setMeetingDay(church.meetingDay);
+  }, [church.meetingDay]);
   const [leadServantName, setLeadServantName] = useState(church.leadServantName);
   const [absenceAlertThreshold, setAbsenceAlertThreshold] = useState(
     church.absenceAlertThreshold
@@ -466,14 +469,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 ميعاد الاجتماع كل أسبوع
               </label>
-              <input
-                type="text"
-                required
-                maxLength={40}
+              <select
                 value={meetingDay}
                 onChange={(e) => setMeetingDay(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
-              />
+              >
+                {['الخميس', 'الجمعة', 'السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء'].map(
+                  (day) => (
+                    <option key={day} value={day}>
+                      كل {day}
+                    </option>
+                  )
+                )}
+                {!['الخميس', 'الجمعة', 'السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء'].includes(
+                  meetingDay
+                ) && (
+                  <option value={meetingDay}>{meetingDay}</option>
+                )}
+              </select>
             </div>
 
             <div>
@@ -542,7 +555,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           السنوات الدراسية والأسَر
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-          قسّم الشباب والبنات لسنوات دراسية أو مراحل (زي جامعيين، خارجيين، ولاد وبنات) عشان تفرزهم بسهولة وقت تسجيل الحضور.
+          قسّم الشباب والبنات لسنوات دراسية أو مراحل (زي جامعيين وخريجين) عشان تفرزهم بسهولة وقت تسجيل الحضور.
         </p>
 
         <form onSubmit={(e) => void handleAddGroup(e)} className="flex flex-col sm:flex-row gap-2 mb-4">
@@ -565,19 +578,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </form>
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
-          {church.groups.map((g) => (
-            <div key={g} className="px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
-              <span className="font-medium text-slate-800 dark:text-slate-200">{g}</span>
-              <button
-                type="button"
-                disabled={savingGroups || church.groups.length <= 1}
-                onClick={() => void handleRemoveGroup(g)}
-                className="btn-lift text-xs text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 cursor-pointer shrink-0"
-              >
-                امسح
-              </button>
-            </div>
-          ))}
+          {church.groups
+            .filter((g) => g !== 'ولاد وبنات')
+            .map((g) => (
+              <div key={g} className="px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
+                <span className="font-medium text-slate-800 dark:text-slate-200">{g}</span>
+                <button
+                  type="button"
+                  disabled={savingGroups || church.groups.filter((item) => item !== 'ولاد وبنات').length <= 1}
+                  onClick={() => void handleRemoveGroup(g)}
+                  className="btn-lift text-xs text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 cursor-pointer shrink-0"
+                >
+                  امسح
+                </button>
+              </div>
+            ))}
         </div>
       </div>
 

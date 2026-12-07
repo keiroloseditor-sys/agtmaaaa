@@ -153,6 +153,10 @@
         "active": {
           "type": "boolean"
         },
+        "isDeacon": {
+          "type": "boolean",
+          "description": "Whether a male youth member is ordained as a deacon."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

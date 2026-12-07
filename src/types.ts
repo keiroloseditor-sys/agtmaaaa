@@ -3,7 +3,13 @@ export type AttendanceStatus = 'present' | 'absent' | 'excused';
 export type SessionStatus = 'open' | 'closed';
 export type VisitationType = 'call' | 'visit' | 'whatsapp' | 'prayer';
 export type VisitationOutcome = 'reached' | 'no_answer' | 'needs_followup' | 'resolved';
-export type AppView = 'dashboard' | 'attendance' | 'members' | 'visitations' | 'settings';
+export type AppView =
+  | 'dashboard'
+  | 'attendance'
+  | 'weekly_report'
+  | 'members'
+  | 'visitations'
+  | 'settings';
 
 export interface Church {
   id: string;
@@ -39,6 +45,7 @@ export interface YouthMember {
   assignedServant: string;
   notes: string;
   active: boolean;
+  isDeacon?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

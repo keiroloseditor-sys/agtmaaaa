@@ -520,7 +520,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                     <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
                       <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
                       <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
-                        مزامنة فورية لكل قوائم جامعيين وخارجيين وولاد وبنات على السحابة.
+                        مزامنة فورية لكل قوائم جامعيين وخريجين على السحابة.
                       </span>
                     </div>
                     <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">

@@ -116,7 +116,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ownerId', 'servantEmails', 'fullName', 'gender', 'memberCode',
           'phone', 'birthDate', 'group', 'address', 'confessionFather',
-          'assignedServant', 'notes', 'active', 'createdAt', 'updatedAt'
+          'assignedServant', 'notes', 'active', 'isDeacon', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         isValidEmailList(data.servantEmails) &&
@@ -131,6 +131,7 @@ service cloud.firestore {
         data.assignedServant is string && data.assignedServant.size() <= 100 &&
         data.notes is string && data.notes.size() <= 500 &&
         data.active is bool &&
+        (!('isDeacon' in data) || data.isDeacon is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -280,14 +281,14 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'servantEmails', 'fullName', 'gender', 'memberCode', 'phone',
                 'birthDate', 'group', 'address', 'confessionFather',
-                'assignedServant', 'notes', 'active', 'updatedAt'
+                'assignedServant', 'notes', 'active', 'isDeacon', 'updatedAt'
               ])
             ) ||
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'fullName', 'gender', 'memberCode', 'phone', 'birthDate',
                 'group', 'address', 'confessionFather', 'assignedServant',
-                'notes', 'active', 'updatedAt'
+                'notes', 'active', 'isDeacon', 'updatedAt'
               ])
             )
           );

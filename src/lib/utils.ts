@@ -6,6 +6,65 @@ import {
   YouthMember,
 } from '../types';
 
+export const CHURCH_AREAS = [
+  'منطقة التقسيم والكنيسة',
+  'منطقة الملكة',
+  'منطقة عبد العال 1 و2',
+  'منطقة أبو زيد',
+  'خارج المناطق دي',
+] as const;
+
+export type ChurchArea = (typeof CHURCH_AREAS)[number];
+
+export function extractMemberArea(address?: string | null): ChurchArea {
+  const text = (address || '').trim();
+  if (!text) return 'خارج المناطق دي';
+  if (
+    text.startsWith('منطقة التقسيم والكنيسة') ||
+    text.includes('التقسيم') ||
+    text.includes('الكنيسة')
+  ) {
+    return 'منطقة التقسيم والكنيسة';
+  }
+  if (text.startsWith('منطقة الملكة') || text.includes('الملكة')) {
+    return 'منطقة الملكة';
+  }
+  if (
+    text.startsWith('منطقة عبد العال 1 و2') ||
+    text.includes('عبد العال') ||
+    text.includes('عبدالعال')
+  ) {
+    return 'منطقة عبد العال 1 و2';
+  }
+  if (
+    text.startsWith('منطقة أبو زيد') ||
+    text.includes('أبو زيد') ||
+    text.includes('ابو زيد')
+  ) {
+    return 'منطقة أبو زيد';
+  }
+  return 'خارج المناطق دي';
+}
+
+export function extractAddressDetails(address?: string | null): string {
+  const text = (address || '').trim();
+  if (!text) return '';
+  for (const area of CHURCH_AREAS) {
+    if (text === area) return '';
+    if (text.startsWith(`${area} — `)) return text.slice(area.length + 3).trim();
+    if (text.startsWith(`${area} - `)) return text.slice(area.length + 3).trim();
+  }
+  return text;
+}
+
+export function composeMemberAddress(area: ChurchArea, details?: string): string {
+  const cleanDetails = (details || '').trim();
+  if (!cleanDetails || cleanDetails === area) {
+    return area;
+  }
+  return `${area} — ${cleanDetails}`.slice(0, 160);
+}
+
 function pureJsSha256Hex(input: string): string {
   const bytes = new TextEncoder().encode(input);
   const K = [
