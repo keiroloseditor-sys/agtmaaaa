@@ -7,8 +7,10 @@ import {
   KeyRound,
   Lock,
   Plus,
+  PlusSquare,
   Save,
   Share2,
+  Smartphone,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -634,6 +636,111 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Mobile App Section: Android APK + iPhone Safari */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 space-y-4">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-[#081C38] text-white flex items-center justify-center shrink-0">
+            <Smartphone className="w-5 h-5 text-sky-300" />
+          </div>
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-2">
+              <span>تطبيق الموبايل (أندرويد وآيفون)</span>
+              <span className="text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold">
+                مزامنة لحظية مع الموقع
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+              نفس بيانات الموقع بتتزامن تلقائياً في نفس الثانية على تطبيق الأندرويد والآيفون.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* Android APK Card */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3">
+            <div className="space-y-1.5">
+              <div className="font-bold text-xs sm:text-sm text-[#081C38] dark:text-sky-300 flex items-center justify-between gap-2">
+                <span>للأندرويد (Android APK)</span>
+                <span className="text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold">
+                  33 KB
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                ملف APK جاهز للكنيسة، تقدر تحمّله وتبعته للخدام على الواتساب يثبتوه مباشرة على أي موبايل أندرويد.
+              </p>
+            </div>
+            <a
+              href="/shebab-elmalak.apk"
+              download="shebab-elmalak.apk"
+              className="btn-lift w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#081C38] hover:bg-[#112F5A] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <Download className="w-4 h-4 text-amber-300" />
+              <span>تنزيل ملف APK</span>
+            </a>
+          </div>
+
+          {/* iPhone Safari Card */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3">
+            <div className="space-y-2">
+              <div className="font-bold text-xs sm:text-sm text-[#081C38] dark:text-sky-300 flex items-center justify-between gap-2">
+                <span>للآيفون والآيباد (iPhone / Safari)</span>
+                <span className="text-[10px] bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 px-2 py-0.5 rounded-full font-bold">
+                  بدون متجر
+                </span>
+              </div>
+              <ol className="space-y-1.5 text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <li className="flex items-start gap-2">
+                  <span className="w-4 h-4 rounded-full bg-sky-100 dark:bg-sky-950 text-[#1B5EA8] dark:text-sky-400 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
+                    1
+                  </span>
+                  <span>
+                    افتح رابط الموقع في متصفح <strong>Safari</strong> على الآيفون.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-4 h-4 rounded-full bg-sky-100 dark:bg-sky-950 text-[#1B5EA8] dark:text-sky-400 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <span>
+                    اضغط زر المشاركة{' '}
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-semibold text-slate-900 dark:text-white">
+                      <Share2 className="w-3 h-3 text-[#1B5EA8] dark:text-sky-400" />
+                      Share
+                    </span>{' '}
+                    أسفل الشاشة.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-4 h-4 rounded-full bg-sky-100 dark:bg-sky-950 text-[#1B5EA8] dark:text-sky-400 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
+                    3
+                  </span>
+                  <span>
+                    اختار{' '}
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-semibold text-slate-900 dark:text-white">
+                      <PlusSquare className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      إضافة إلى الشاشة الرئيسية
+                    </span>{' '}
+                    ثم <strong>إضافة (Add)</strong> وهينزل بأيقونة الكنيسة زي التطبيقات العادية.
+                  </span>
+                </li>
+              </ol>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyShareLink()}
+              className="btn-lift w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              {copiedLink ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-[#1B5EA8] dark:text-sky-400" />
+              )}
+              <span>{copiedLink ? 'اللينك اتنسخ، افتحه في Safari' : 'انسخ اللينك لفتحه في Safari'}</span>
+            </button>
+          </div>
         </div>
       </div>
 

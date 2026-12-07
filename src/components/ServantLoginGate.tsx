@@ -55,6 +55,12 @@ const LOGIN_BANNER_IMAGE = '/src/assets/images/church_ministry_banner_1796346411
 
 const FAQ_ITEMS: FaqItem[] = [
   {
+    id: 'faq-install-app',
+    question: 'ينفع أنزّل التطبيق على الآيفون أو الأندرويد؟',
+    answer:
+      'أيوه! للأندرويد: ادخل صفحة الإعدادات وحمّل ملف الـ APK مباشرة. للآيفون: افتح الموقع في متصفح Safari واضغط زر المشاركة (Share) تحت ثم اختار "إضافة إلى الشاشة الرئيسية" (Add to Home Screen)، والاتنين شغالين بنفس البيانات لحظياً.',
+  },
+  {
     id: 'faq-new-servant',
     question: 'لو أنا خادم معاهم في الخدمة أدخل إزاي؟',
     answer:
@@ -501,27 +507,33 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
               {/* STAGE B: Step 1 — Google Sign-In */}
               {activeStage === 'step-google' && (
                 <div key="step-google" className="anim-enter-up space-y-4">
-                  <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs leading-relaxed shadow-2xs">
+                  <div className="p-3.5 sm:p-4 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 space-y-2.5 text-xs leading-relaxed shadow-2xs">
                     <div className="font-bold text-[#081C38] dark:text-sky-300 text-xs flex items-center justify-between gap-2">
                       <span className="flex items-center gap-2">
                         <ShieldCheck className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400 shrink-0" />
-                        <span>مميزات الدخول بحساب الخادم</span>
+                        <span className="font-bold">مميزات الدخول بحساب الخادم</span>
                       </span>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+                      <span className="text-[11px] text-slate-700 dark:text-slate-300 font-mono-tabular font-semibold">
                         {DEFAULT_PASSCODE} مبدئياً
                       </span>
                     </div>
-                    <div className="flex items-start gap-2.5 text-slate-700 dark:text-slate-200">
-                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                      <span>مزامنة فورية لكل قوائم جامعيين وخارجيين وولاد وبنات على السحابة.</span>
+                    <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
+                      <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
+                        مزامنة فورية لكل قوائم جامعيين وخارجيين وولاد وبنات على السحابة.
+                      </span>
                     </div>
-                    <div className="flex items-start gap-2.5 text-slate-700 dark:text-slate-200">
-                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                      <span>تفتح نفس اللوحة من الموبايل أو التابلت أو اللابتوب بنفس التنظيم.</span>
+                    <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
+                      <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
+                        تفتح نفس اللوحة من الموبايل أو التابلت أو اللابتوب بنفس التنظيم.
+                      </span>
                     </div>
-                    <div className="flex items-start gap-2.5 text-slate-700 dark:text-slate-200">
-                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                      <span>حماية إضافية برمز التحقق عشان بيانات المخدومين تفضل في أمان.</span>
+                    <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
+                      <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
+                        حماية إضافية برمز التحقق عشان بيانات المخدومين تفضل في أمان.
+                      </span>
                     </div>
                   </div>
 
@@ -594,7 +606,9 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                     <span className="relative z-10 w-6 h-6 rounded-md bg-white flex items-center justify-center shrink-0 shadow-2xs">
                       <GoogleMark />
                     </span>
-                    <span className="relative z-10 text-white font-bold text-sm">متابعة بحساب جوجل</span>
+                    <span className="relative z-10 text-white font-bold text-sm" style={{ color: '#ffffff' }}>
+                      متابعة بحساب جوجل
+                    </span>
                     <ArrowLeft className="relative z-10 w-4 h-4 text-white opacity-90 transition-transform duration-200 group-hover:-translate-x-1" />
                   </button>
 

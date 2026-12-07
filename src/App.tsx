@@ -254,6 +254,10 @@ function MainApp() {
     const root = document.documentElement;
     if (darkMode) root.classList.add('dark');
     else root.classList.remove('dark');
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', darkMode ? '#081933' : '#FFFFFF');
+    }
     try {
       localStorage.setItem('church_theme', darkMode ? 'dark' : 'light');
     } catch {
