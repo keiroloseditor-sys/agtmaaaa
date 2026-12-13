@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ArrowLeft,
   Check,
   ChevronDown,
+  Clock,
   Cloud,
   Copy,
   ExternalLink,
@@ -11,20 +12,32 @@ import {
   EyeOff,
   HelpCircle,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   LogOut,
   Moon,
   RefreshCw,
+  Send,
+  ShieldAlert,
   ShieldCheck,
   Sun,
   Users,
 } from 'lucide-react';
 import { sha256Hex } from '../lib/utils';
-import { DEFAULT_PASSCODE } from '../services/churchService';
-import { Church } from '../types';
+import {
+  getMyAccessRequest,
+  submitAccessRequest,
+} from '../services/churchService';
+import { AccessRequest, Church } from '../types';
 import { BrandMark } from './BrandMark';
 import { DeveloperSignature } from './DeveloperSignature';
+
+export interface GateAccessDeniedInfo {
+  kind: 'unauthorized' | 'invite_rejected' | 'lockdown';
+  message: string;
+  churchId: string | null;
+}
 
 interface ServantLoginGateProps {
   user: User | null;
@@ -34,6 +47,9 @@ interface ServantLoginGateProps {
   unauthorizedDomainHost?: string | null;
   authSettingsUrl?: string | null;
   churchLoadError?: string | null;
+  accessDenied?: GateAccessDeniedInfo | null;
+  hasInviteParam?: boolean;
+  initialControlKey?: string;
   postGoogleHoldSeconds?: number;
   postGoogleTotalSeconds?: number;
   onRetryLoadChurch?: () => void;
@@ -55,27 +71,28 @@ const LOGIN_BANNER_IMAGE = '/src/assets/images/church_ministry_banner_1796346411
 
 const FAQ_ITEMS: FaqItem[] = [
   {
-    id: 'faq-install-app',
-    question: 'ينفع أنزّل التطبيق على الآيفون أو الأندرويد؟',
-    answer:
-      'أيوه! للأندرويد: ادخل صفحة الإعدادات وحمّل ملف الـ APK مباشرة. للآيفون: افتح الموقع في متصفح Safari واضغط زر المشاركة (Share) تحت ثم اختار "إضافة إلى الشاشة الرئيسية" (Add to Home Screen)، والاتنين شغالين بنفس البيانات لحظياً.',
-  },
-  {
     id: 'faq-new-servant',
     question: 'لو أنا خادم معاهم في الخدمة أدخل إزاي؟',
     answer:
-      'سجّل دخول بنفس حساب جوجل المتضاف في صلاحيات الكنيسة من الموبايل أو اللابتوب، وبعد تأكيد الحساب اكتب رمز الدخول عشان تتفتحلك نفس اللوحة والبيانات.',
+      'الدخول متاح فقط للخدام المصرح لهم. لازم أمين الخدمة يضيف إيميل جوجل بتاعك في الإعدادات أو يبعتلك رابط دعوة محمي، وبعدها تكتب مفتاح التحكم (لو متفعل) وباسورد الدخول.',
   },
   {
-    id: 'faq-passcode',
-    question: 'إيه هو رمز التحقق المبدئي وهل بيتغير؟',
-    answer: `الرمز المبدئي لأول مرة هو ${DEFAULT_PASSCODE}، وأمين الخدمة يقدر يغيّره في أي وقت من صفحة الإعدادات أو يفعّل القفل التلقائي للشاشة.`,
+    id: 'faq-protected-link',
+    question: 'ليه مش أي حد معاه حساب جوجل أو الباسورد يقدر يفتح؟',
+    answer:
+      'البوابة مقفولة تماماً على الخدام المصرح لهم بس، وأمين الخدمة يقدر يفعّل مفتاح تحكم سري وروابط دعوة بمرات استخدام محددة أو يجمّد الدخول فوراً من الإعدادات.',
+  },
+  {
+    id: 'faq-install-app',
+    question: 'ينفع أنزّل التطبيق على الآيفون أو الأندرويد؟',
+    answer:
+      'أيوه! للأندرويد: ادخل صفحة الإعدادات وحمّل ملف الـ APK مباشرة. للآيفون: افتح الموقع في متصفح Safari واضغط زر المشاركة (Share) ثم "إضافة إلى الشاشة الرئيسية" (Add to Home Screen).',
   },
   {
     id: 'faq-devices',
     question: 'هل البوابة بتشتغل بنفس الشكل على الموبايل واللابتوب؟',
     answer:
-      'أيوه، كل القوائم وأزرار التحضير والإحصائيات والرسوم البيانية متجاوبة ومترتبة عشان تشتغل بسلاسة من الموبايل أو التابلت أو اللابتوب.',
+      'أيوه، كل القوائم وأزرار التحضير والإحصائيات متجاوبة ومترتبة عشان تشتغل بسلاسة من الموبايل أو التابلت أو اللابتوب.',
   },
 ];
 
@@ -108,6 +125,9 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
   unauthorizedDomainHost,
   authSettingsUrl,
   churchLoadError,
+  accessDenied,
+  hasInviteParam = false,
+  initialControlKey = '',
   postGoogleHoldSeconds = 0,
   postGoogleTotalSeconds = 15,
   onRetryLoadChurch,
@@ -120,6 +140,10 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
 }) => {
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
+  const [controlKeyInput, setControlKeyInput] = useState(initialControlKey);
+  const [showControlKey, setShowControlKey] = useState(false);
+  const [controlKeyVerifiedByLink, setControlKeyVerifiedByLink] = useState(false);
+
   const [error, setError] = useState('');
   const [shakeKey, setShakeKey] = useState(0);
   const [verifying, setVerifying] = useState(false);
@@ -129,6 +153,78 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
   const [avatarError, setAvatarError] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [openFaqId, setOpenFaqId] = useState<string>('faq-new-servant');
+
+  // Brute-force cooldown state
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [cooldownLeft, setCooldownLeft] = useState(0);
+
+  // Access request state for blocked users opening ?church=
+  const [existingRequest, setExistingRequest] = useState<AccessRequest | null>(null);
+  const [loadingRequest, setLoadingRequest] = useState(false);
+  const [requestNote, setRequestNote] = useState('');
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [requestError, setRequestError] = useState('');
+
+  useEffect(() => {
+    setControlKeyInput(initialControlKey);
+  }, [initialControlKey]);
+
+  // Verify if initialControlKey from URL matches church.controlKeyHash
+  useEffect(() => {
+    let active = true;
+    if (!church?.requireControlKey || !church.controlKeyHash || !initialControlKey.trim()) {
+      setControlKeyVerifiedByLink(false);
+      return;
+    }
+    sha256Hex(initialControlKey.trim().toUpperCase())
+      .then((hash) => {
+        if (active) {
+          setControlKeyVerifiedByLink(hash === church.controlKeyHash);
+        }
+      })
+      .catch(() => {
+        if (active) setControlKeyVerifiedByLink(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [church?.requireControlKey, church?.controlKeyHash, initialControlKey]);
+
+  // Cooldown ticker
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) {
+      setCooldownLeft(0);
+      return;
+    }
+    const update = () => {
+      const rem = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+      setCooldownLeft(rem);
+    };
+    update();
+    const id = window.setInterval(update, 500);
+    return () => window.clearInterval(id);
+  }, [cooldownUntil]);
+
+  // Load existing access request status if unauthorized user opened a church link
+  useEffect(() => {
+    let active = true;
+    if (!user || !accessDenied || accessDenied.kind !== 'unauthorized' || !accessDenied.churchId) {
+      setExistingRequest(null);
+      return;
+    }
+    setLoadingRequest(true);
+    getMyAccessRequest(accessDenied.churchId, user.uid)
+      .then((req) => {
+        if (active) setExistingRequest(req);
+      })
+      .finally(() => {
+        if (active) setLoadingRequest(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, accessDenied]);
 
   const handleSignOutClick = async () => {
     if (signingOut) return;
@@ -140,10 +236,53 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
     }
   };
 
+  const handleSubmitAccessRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !accessDenied?.churchId || submittingRequest) return;
+    setSubmittingRequest(true);
+    setRequestError('');
+    try {
+      const created = await submitAccessRequest(accessDenied.churchId, user, requestNote);
+      setExistingRequest(created);
+      setRequestNote('');
+    } catch {
+      setRequestError('تعذر إرسال الطلب دلوقتي، اتأكد من الاتصال بالإنترنت وجرب تاني.');
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
+
+  const recordFailedAttempt = (message: string) => {
+    const nextAttempts = failedAttempts + 1;
+    setFailedAttempts(nextAttempts);
+    if (nextAttempts >= 5) {
+      const penaltySeconds = Math.min(300, 60 * Math.pow(2, nextAttempts - 5));
+      setCooldownUntil(Date.now() + penaltySeconds * 1000);
+      setError(`محاولات غلط كتير. استنى ${penaltySeconds} ثانية قبل ما تجرب تاني.`);
+    } else {
+      setError(`${message} (${5 - nextAttempts} محاولات باقية)`);
+    }
+    setShakeKey((k) => k + 1);
+  };
+
   const handlePasscodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!church || verifying || unlockSuccess) return;
-    if (!passcode.trim()) {
+    if (cooldownLeft > 0) {
+      setError(`الحساب مقفول مؤقتاً للأمان. استنى ${cooldownLeft} ثانية.`);
+      return;
+    }
+
+    const needsControlKey = Boolean(church.requireControlKey && church.controlKeyHash);
+    const needsPasscode = Boolean(church.requirePasscode);
+
+    if (needsControlKey && !controlKeyVerifiedByLink && !controlKeyInput.trim()) {
+      setError('لازم تكتب مفتاح التحكم السري أو تفتح من اللينك المحمي.');
+      setShakeKey((k) => k + 1);
+      return;
+    }
+
+    if (needsPasscode && !passcode.trim()) {
       setError('لو سمحت اكتب رمز التحقق / باسورد الدخول الأول.');
       setShakeKey((k) => k + 1);
       return;
@@ -152,32 +291,46 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
     setVerifying(true);
     setError('');
     try {
-      const hash = await sha256Hex(passcode.trim());
       await new Promise((r) => setTimeout(r, 340));
-      if (hash === church.passcodeHash) {
-        setUnlockSuccess(true);
-        setPasscode('');
-        window.setTimeout(() => {
-          onUnlock();
-        }, 720);
-      } else {
-        setError('رمز الدخول غلط، اتأكد منه واكتبه تاني.');
-        setShakeKey((k) => k + 1);
+
+      if (needsControlKey && !controlKeyVerifiedByLink) {
+        const keyHash = await sha256Hex(controlKeyInput.trim().toUpperCase());
+        if (keyHash !== church.controlKeyHash) {
+          recordFailedAttempt('مفتاح التحكم السري غلط، اتأكد منه أو افتح من اللينك المحمي');
+          return;
+        }
       }
+
+      if (needsPasscode) {
+        const hash = await sha256Hex(passcode.trim());
+        if (hash !== church.passcodeHash) {
+          recordFailedAttempt('رمز الدخول غلط، اتأكد منه واكتبه تاني');
+          return;
+        }
+      }
+
+      setFailedAttempts(0);
+      setUnlockSuccess(true);
+      setPasscode('');
+      window.setTimeout(() => {
+        onUnlock();
+      }, 650);
     } finally {
       setVerifying(false);
     }
   };
 
-  const isHoldingAfterGoogle = Boolean(user && postGoogleHoldSeconds > 0 && !churchLoadError);
+  const isHoldingAfterGoogle = Boolean(
+    user && postGoogleHoldSeconds > 0 && !churchLoadError && !accessDenied
+  );
   const holdElapsedSeconds = Math.max(0, postGoogleTotalSeconds - postGoogleHoldSeconds);
   const holdPercent =
     postGoogleTotalSeconds > 0
       ? Math.min(100, Math.max(4, Math.round((holdElapsedSeconds / postGoogleTotalSeconds) * 100)))
       : 100;
 
-  const stepOneDone = Boolean(user);
-  const stepTwoActive = Boolean(user && church && !isHoldingAfterGoogle);
+  const stepOneDone = Boolean(user && !accessDenied);
+  const stepTwoActive = Boolean(user && church && !accessDenied && !isHoldingAfterGoogle);
   const servantName = user?.displayName || church?.leadServantName || 'خادم الاجتماع';
   const servantInitial = servantName.trim().charAt(0);
 
@@ -185,6 +338,8 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
     ? authLoading
       ? 'auth-waiting'
       : 'step-google'
+    : accessDenied
+    ? 'access-denied'
     : !church || isHoldingAfterGoogle
     ? 'loading-church'
     : unlockSuccess
@@ -193,6 +348,8 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
 
   const progressPercent = unlockSuccess
     ? 100
+    : accessDenied
+    ? 50
     : stepTwoActive
     ? 72
     : isHoldingAfterGoogle
@@ -200,6 +357,9 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
     : stepOneDone
     ? 38
     : 18;
+
+  const needsControlKey = Boolean(church?.requireControlKey && church?.controlKeyHash);
+  const needsPasscode = Boolean(church?.requirePasscode);
 
   return (
     <div
@@ -308,15 +468,23 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
           {/* Editorial Hero Lead + Church Snapshot Strip */}
           <div className="anim-enter-up space-y-2" style={{ animationDelay: '50ms' }}>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#1B5EA8] dark:text-sky-400">
-              {user ? <Lock className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-              <span>
+              {accessDenied ? (
+                <ShieldAlert className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+              ) : user ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5" />
+              )}
+              <span className={accessDenied ? 'text-red-600 dark:text-red-400' : ''}>
                 {!user
-                  ? 'بوابة دخول الخدام المؤمنة'
+                  ? 'بوابة الخدام المغلقة تحت التحكم'
+                  : accessDenied
+                  ? 'الوصول مقيد — يحتاج صلاحية'
                   : !church || isHoldingAfterGoogle
                   ? 'جاري التحقق وتجهيز البيانات'
                   : unlockSuccess
                   ? 'تم التحقق بنجاح'
-                  : 'الخطوة التانية: رمز التحقق'}
+                  : 'الخطوة التانية: التحقق الأمني'}
               </span>
               <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
               <span className="text-slate-600 dark:text-slate-400 font-medium">
@@ -327,52 +495,70 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
             <h1 className="font-display text-2xl sm:text-[31px] font-bold text-[#081C38] dark:text-white leading-tight">
               {!user
                 ? 'أهلاً بيك في سيستم الحضور والغياب'
+                : accessDenied
+                ? 'الدخول مقفول على غير المصرح لهم'
                 : !church || isHoldingAfterGoogle
-                ? 'اتأكدنا من دخولك، بنجهز البوابة...'
+                ? 'اتأكدنا من حسابك، بنراجع الصلاحية...'
                 : unlockSuccess
                 ? `أهلاً بيك يا ${servantName.split(' ')[0]}!`
-                : 'اكتب رمز الدخول للوحة التحكم'}
+                : 'كمل التحقق الأمني للدخول'}
             </h1>
             <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
               {!user
-                ? 'سجّل دخول بحساب جوجل بتاعك الأول، وبعدها اكتب رمز التحقق عشان تدخل لوحة الخدام وتسجّل حضور الشباب.'
+                ? 'الدخول مقتصر فقط على الخدام المضافين أو أصحاب روابط الدعوة المحمية من أمين الخدمة.'
+                : accessDenied
+                ? accessDenied.message
                 : !church || isHoldingAfterGoogle
-                ? 'تم تأكيد حساب جوجل بنجاح، بنراجع بيانات الكنيسة وقوايم الحضور والسنوات الدراسية.'
+                ? 'بنراجع صلاحية حساب جوجل وقائمة الخدام وإعدادات الأمان قبل فتح البوابة.'
                 : unlockSuccess
-                ? 'تم تأكيد الرمز بنجاح، بننقلك دلوقتي للوحة الإحصائيات.'
+                ? 'تم تأكيد كل خطوات الأمان بنجاح، بننقلك دلوقتي للوحة التحكم.'
+                : needsControlKey
+                ? 'البوابة دي محمية بمفتاح تحكم سري وباسورد الدخول — مش كفاية حساب جوجل بس.'
                 : 'حسابك اتأكد بنجاح. اكتب رمز التحقق بتاع الخدمة عشان نفتح اللوحة.'}
             </p>
           </div>
 
-          {/* Interactive Journey Micro-Bar (Shows the exact 3 login stages dynamically) */}
+          {/* Interactive Journey Micro-Bar */}
           <div
             className="anim-enter-up grid grid-cols-3 gap-2"
             style={{ animationDelay: '85ms' }}
           >
             <div
-              style={!stepOneDone ? { backgroundColor: '#081C38', color: '#ffffff' } : undefined}
+              style={!stepOneDone && !accessDenied ? { backgroundColor: '#081C38', color: '#ffffff' } : undefined}
               className={`rounded-xl px-2.5 sm:px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
-                stepOneDone
+                accessDenied
+                  ? 'bg-red-50 dark:bg-red-950/60 border-red-300 dark:border-red-800 text-red-800 dark:text-red-200'
+                  : stepOneDone
                   ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 shadow-xs'
                   : 'bg-[#081C38] text-white border-[#081C38] shadow-sm'
               }`}
             >
-              <div className={`text-[10px] ${stepOneDone ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-300'}`}>المرحلة 1</div>
-              <div className="text-[11px] font-bold truncate mt-0.5">دخول بجوجل</div>
+              <div
+                className={`text-[10px] ${
+                  accessDenied
+                    ? 'text-red-600 dark:text-red-400'
+                    : stepOneDone
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-300'
+                }`}
+              >
+                المرحلة 1
+              </div>
+              <div className="text-[11px] font-bold truncate mt-0.5">حساب مصرح به</div>
             </div>
 
             <div
-              style={isHoldingAfterGoogle || (user && !church) ? { backgroundColor: '#081C38', color: '#ffffff' } : undefined}
+              style={isHoldingAfterGoogle || (user && !church && !accessDenied) ? { backgroundColor: '#081C38', color: '#ffffff' } : undefined}
               className={`rounded-xl px-2.5 sm:px-3 py-2 border backdrop-blur-md transition-all duration-300 ${
-                isHoldingAfterGoogle || (user && !church)
+                isHoldingAfterGoogle || (user && !church && !accessDenied)
                   ? 'bg-[#081C38] text-white border-sky-400 shadow-sm'
                   : stepTwoActive || unlockSuccess
                   ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
                   : 'bg-white/80 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
               }`}
             >
-              <div className={`text-[10px] ${isHoldingAfterGoogle || (user && !church) ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>المرحلة 2</div>
-              <div className="text-[11px] font-bold truncate mt-0.5">تجهيز اللوحة</div>
+              <div className={`text-[10px] ${isHoldingAfterGoogle || (user && !church && !accessDenied) ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>المرحلة 2</div>
+              <div className="text-[11px] font-bold truncate mt-0.5">فحص التحكم</div>
             </div>
 
             <div
@@ -386,7 +572,9 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
               }`}
             >
               <div className={`text-[10px] ${stepTwoActive && !unlockSuccess ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>المرحلة 3</div>
-              <div className="text-[11px] font-bold truncate mt-0.5">رمز الأمان</div>
+              <div className="text-[11px] font-bold truncate mt-0.5">
+                {needsControlKey ? 'الرابط + الرمز' : 'رمز الأمان'}
+              </div>
             </div>
           </div>
 
@@ -396,39 +584,66 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
             style={{ animationDelay: '120ms' }}
           >
             {/* Top Signature Gradient Band */}
-            <div className="h-1.5 w-full bg-gradient-to-l from-[#081C38] via-[#1B5EA8] to-amber-500" style={{ backgroundColor: '#1B5EA8' }} />
+            <div
+              className={`h-1.5 w-full ${
+                accessDenied
+                  ? 'bg-gradient-to-l from-red-700 via-red-500 to-amber-500'
+                  : 'bg-gradient-to-l from-[#081C38] via-[#1B5EA8] to-amber-500'
+              }`}
+            />
 
             {/* Organized 2-Step Progress Header */}
             <div className="px-4 sm:px-6 pt-4 pb-3.5 bg-slate-100/90 dark:bg-slate-950/70 border-b border-slate-200/90 dark:border-slate-800 space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
-                    style={{ backgroundColor: stepOneDone ? '#059669' : '#1B5EA8', color: '#ffffff' }}
+                    style={{
+                      backgroundColor: accessDenied
+                        ? '#DC2626'
+                        : stepOneDone
+                        ? '#059669'
+                        : '#1B5EA8',
+                      color: '#ffffff',
+                    }}
                     className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold font-mono-tabular shrink-0 transition-all duration-300 ${
-                      stepOneDone
-                        ? 'bg-emerald-600 text-white scale-105 shadow-xs'
-                        : 'bg-[#1B5EA8] text-white shadow-xs'
+                      stepOneDone ? 'scale-105 shadow-xs' : 'shadow-xs'
                     }`}
                   >
-                    {stepOneDone ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : '1'}
+                    {accessDenied ? (
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                    ) : stepOneDone ? (
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    ) : (
+                      '1'
+                    )}
                   </div>
                   <div className="min-w-0">
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">الخطوة الأولى</div>
                     <div
                       className={`text-xs font-bold truncate transition-colors ${
-                        stepOneDone
+                        accessDenied
+                          ? 'text-red-700 dark:text-red-400'
+                          : stepOneDone
                           ? 'text-emerald-700 dark:text-emerald-400'
                           : 'text-[#081C38] dark:text-slate-100'
                       }`}
                     >
-                      {stepOneDone ? 'الحساب اتأكد' : 'دخول بالحساب'}
+                      {accessDenied
+                        ? 'محتاج صلاحية'
+                        : stepOneDone
+                        ? 'الحساب مصرح به'
+                        : 'دخول بحساب مصرح'}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
-                    style={stepTwoActive || unlockSuccess ? { backgroundColor: unlockSuccess ? '#059669' : '#1B5EA8', color: '#ffffff' } : undefined}
+                    style={
+                      stepTwoActive || unlockSuccess
+                        ? { backgroundColor: unlockSuccess ? '#059669' : '#1B5EA8', color: '#ffffff' }
+                        : undefined
+                    }
                     className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold font-mono-tabular shrink-0 transition-all duration-300 ${
                       unlockSuccess
                         ? 'bg-emerald-600 text-white scale-105 shadow-xs'
@@ -450,21 +665,34 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      {unlockSuccess ? 'تم الدخول' : 'رمز التحقق'}
+                      {unlockSuccess
+                        ? 'تم الدخول'
+                        : needsControlKey
+                        ? 'مفتاح التحكم + الرمز'
+                        : 'رمز التحقق'}
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Animated Progress Rail with Light Sheen */}
+              {/* Animated Progress Rail */}
               <div className="relative w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                 <div
                   className={`relative h-full rounded-full transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden ${
-                    unlockSuccess
+                    accessDenied
+                      ? 'bg-red-600'
+                      : unlockSuccess
                       ? 'bg-emerald-600'
                       : 'bg-gradient-to-l from-[#1B5EA8] to-sky-400'
                   }`}
-                  style={{ width: `${progressPercent}%`, backgroundColor: unlockSuccess ? '#059669' : '#1B5EA8' }}
+                  style={{
+                    width: `${progressPercent}%`,
+                    backgroundColor: accessDenied
+                      ? '#DC2626'
+                      : unlockSuccess
+                      ? '#059669'
+                      : '#1B5EA8',
+                  }}
                 >
                   <div className="anim-shimmer-sweep absolute inset-0 bg-gradient-to-l from-transparent via-white/45 to-transparent" />
                 </div>
@@ -489,7 +717,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                       بنتأكد من حساب جوجل بتاعك...
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
-                      اختار الإيميل بتاعك من نافذة جوجل اللي اتفتحت واستنى لحظة واحدة عشان نربط حسابك.
+                      اختار الإيميل المصرح به من نافذة جوجل اللي اتفتحت واستنى لحظة واحدة.
                     </p>
                   </div>
 
@@ -498,7 +726,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                       <div className="anim-progress-indeterminate w-1/2 h-full rounded-full bg-gradient-to-l from-[#1B5EA8] to-sky-400" />
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      مزامنة آمنة مع حساب جوجل
+                      فحص الصلاحية على السحابة
                     </div>
                   </div>
                 </div>
@@ -507,32 +735,56 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
               {/* STAGE B: Step 1 — Google Sign-In */}
               {activeStage === 'step-google' && (
                 <div key="step-google" className="anim-enter-up space-y-4">
+                  {hasInviteParam && (
+                    <div className="p-3.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 flex items-start gap-2.5 text-xs text-sky-900 dark:text-sky-200 leading-relaxed">
+                      <Link2 className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold">تم رصد رابط دعوة محمي</div>
+                        <div className="text-[11px] opacity-90 mt-0.5">
+                          سجّل دخول بحساب جوجل المخصص للدعوة عشان نفحص الصلاحية ونفعّل دخولك.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {Boolean(initialControlKey) && !hasInviteParam && (
+                    <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2.5 text-xs text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                      <KeyRound className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold">تم استلام اللينك السري للتحكم</div>
+                        <div className="text-[11px] opacity-90 mt-0.5">
+                          سجّل بحساب جوجل المصرح به وبعدها كمل الباسورد.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="p-3.5 sm:p-4 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 space-y-2.5 text-xs leading-relaxed shadow-2xs">
                     <div className="font-bold text-[#081C38] dark:text-sky-300 text-xs flex items-center justify-between gap-2">
                       <span className="flex items-center gap-2">
                         <ShieldCheck className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400 shrink-0" />
-                        <span className="font-bold">مميزات الدخول بحساب الخادم</span>
+                        <span className="font-bold">حماية محكمة تحت التحكم</span>
                       </span>
-                      <span className="text-[11px] text-slate-700 dark:text-slate-300 font-mono-tabular font-semibold">
-                        {DEFAULT_PASSCODE} مبدئياً
-                      </span>
-                    </div>
-                    <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
-                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
-                      <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
-                        مزامنة فورية لكل قوائم جامعيين وخريجين على السحابة.
+                      <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                        دخول مقيّد
                       </span>
                     </div>
                     <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
                       <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
                       <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
-                        تفتح نفس اللوحة من الموبايل أو التابلت أو اللابتوب بنفس التنظيم.
+                        مفيش أي حساب جوجل غريب يقدر يفتح اللوحة أو ينشئ مساحة وهمية.
                       </span>
                     </div>
                     <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
                       <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
                       <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
-                        حماية إضافية برمز التحقق عشان بيانات المخدومين تفضل في أمان.
+                        روابط دعوة مؤقتة بمرات استخدام محددة وقفل على إيميل معين.
+                      </span>
+                    </div>
+                    <div className="flex items-start gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 stroke-[2.5]" />
+                      <span style={{ color: darkMode ? '#F1F5F9' : '#0F2942' }}>
+                        تحقق إضافي بمفتاح التحكم السري + باسورد الدخول وقفل فوري لكل الأجهزة.
                       </span>
                     </div>
                   </div>
@@ -607,24 +859,155 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                       <GoogleMark />
                     </span>
                     <span className="relative z-10 text-white font-bold text-sm" style={{ color: '#ffffff' }}>
-                      متابعة بحساب جوجل
+                      متابعة بحساب جوجل المصرح به
                     </span>
                     <ArrowLeft className="relative z-10 w-4 h-4 text-white opacity-90 transition-transform duration-200 group-hover:-translate-x-1" />
                   </button>
 
                   <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
-                    <span>
-                      رمز الدخول المبدئي:{' '}
-                      <strong className="font-mono-tabular text-[#081C38] dark:text-slate-100">
-                        {DEFAULT_PASSCODE}
-                      </strong>
-                    </span>
-                    <span>متوافق مع كل الأجهزة</span>
+                    <span>الدخول تحت إشراف أمين الخدمة</span>
+                    <span>حماية متعددة الطبقات</span>
                   </div>
                 </div>
               )}
 
-              {/* STAGE C: Loading Church Data & Variable Post-Google Verification */}
+              {/* STAGE C-BLOCKED: Access Denied / Invite Rejected / Lockdown */}
+              {activeStage === 'access-denied' && accessDenied && (
+                <div key="access-denied" className="anim-enter-up space-y-4">
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-red-50/90 dark:bg-red-950/35 border border-red-200 dark:border-red-900">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
+                        <ShieldAlert className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-red-900 dark:text-red-200 truncate">
+                          {user?.displayName || 'حساب غير مصرح'}
+                        </div>
+                        <div className="text-[11px] text-red-700 dark:text-red-300 truncate font-mono-tabular">
+                          {user?.email}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-bold text-red-700 dark:text-red-300 shrink-0">
+                      مرفوض
+                    </span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                    <div className="font-bold text-slate-900 dark:text-slate-100">
+                      {accessDenied.kind === 'lockdown'
+                        ? 'البوابة مقفولة مؤقتاً من أمين الخدمة'
+                        : accessDenied.kind === 'invite_rejected'
+                        ? 'تعذر استخدام رابط الدعوة'
+                        : 'الحساب ده مش متضاف في قايمة الخدام'}
+                    </div>
+                    <p>{accessDenied.message}</p>
+                    {!accessDenied.churchId && accessDenied.kind === 'unauthorized' && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        لو أنت خادم في الخدمة، اطلب من أمين الخدمة يبعتلك <strong>لينك الدعوة المحمي</strong> أو يضيف إيميلك من الإعدادات.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Allow requesting approval when user arrived with a valid ?church= link */}
+                  {accessDenied.kind === 'unauthorized' && accessDenied.churchId && (
+                    <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+                      {loadingRequest ? (
+                        <div className="flex items-center gap-2 text-xs text-slate-500">
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>بنراجع حالة طلب الدخول...</span>
+                        </div>
+                      ) : existingRequest ? (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                              <Clock className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400" />
+                              <span>حالة طلب الموافقة بتاعك:</span>
+                            </span>
+                            <span
+                              className={`font-bold ${
+                                existingRequest.status === 'approved'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : existingRequest.status === 'rejected'
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-amber-600 dark:text-amber-400'
+                              }`}
+                            >
+                              {existingRequest.status === 'approved'
+                                ? 'تمت الموافقة ✓'
+                                : existingRequest.status === 'rejected'
+                                ? 'مرفوض من الإدارة'
+                                : 'قيد المراجعة عند أمين الخدمة'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {existingRequest.status === 'approved'
+                              ? 'أمين الخدمة وافق على دخولك، اضغط "فحص الصلاحية تاني" عشان تدخل.'
+                              : existingRequest.status === 'rejected'
+                              ? 'تم رفض طلب الدخول ده من أمين الخدمة.'
+                              : 'الطلب وصل لأمين الخدمة. أول ما يوافق اضغط "فحص الصلاحية تاني".'}
+                          </p>
+                        </div>
+                      ) : (
+                        <form onSubmit={(e) => void handleSubmitAccessRequest(e)} className="space-y-2.5">
+                          <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                            اطلب إذن دخول من أمين الخدمة
+                          </div>
+                          <input
+                            type="text"
+                            maxLength={250}
+                            value={requestNote}
+                            onChange={(e) => setRequestNote(e.target.value)}
+                            placeholder="اكتب اسمك أو خدمتك عشان أمين الخدمة يعرفك (اختياري)..."
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                          {requestError && (
+                            <div className="text-[11px] text-red-600 dark:text-red-400">
+                              {requestError}
+                            </div>
+                          )}
+                          <button
+                            type="submit"
+                            disabled={submittingRequest}
+                            className="btn-lift w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1B5EA8] text-white text-xs font-semibold hover:bg-[#164E8D] disabled:opacity-60 cursor-pointer"
+                          >
+                            {submittingRequest ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
+                            <span>{submittingRequest ? 'بنبعت الطلب...' : 'ابعت طلب موافقة لأمين الخدمة'}</span>
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    {onRetryLoadChurch && (
+                      <button
+                        type="button"
+                        onClick={onRetryLoadChurch}
+                        className="btn-lift inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#081C38] dark:bg-[#1B5EA8] text-white text-xs font-semibold hover:opacity-95 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>فحص الصلاحية تاني</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={signingOut}
+                      onClick={() => void handleSignOutClick()}
+                      className="btn-lift inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>الدخول بحساب تاني</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STAGE C: Loading Church Data */}
               {activeStage === 'loading-church' && (
                 <div key="loading-church" className="anim-enter-up py-4 sm:py-5 space-y-4">
                   {churchLoadError ? (
@@ -654,12 +1037,12 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                           </div>
                           <div className="min-w-0">
                             <div className="text-sm font-bold text-[#081C38] dark:text-slate-100">
-                              بنجهز مساحة عمل الخدمة...
+                              بنفحص الصلاحية وبنجهز البوابة...
                             </div>
                             <div className="text-xs text-slate-600 dark:text-slate-400">
                               {isHoldingAfterGoogle
-                                ? 'ثواني وبنتأكد من بيانات الكنيسة وتجهيز الحضور'
-                                : 'لحظات وبنحمل بيانات الكنيسة وإعدادات الأمان'}
+                                ? 'ثواني وبنتأكد من بيانات الكنيسة وقوايم الأمان'
+                                : 'لحظات وبنحمل بيانات الكنيسة وإعدادات التحكم'}
                             </div>
                           </div>
                         </div>
@@ -679,7 +1062,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                       <div className="space-y-2 text-xs">
                         <div className="anim-enter-up flex items-center gap-2.5 p-2.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900/60">
                           <Check className="w-4 h-4 shrink-0" />
-                          <span className="truncate">اتأكدنا من حساب الخادم ({user?.email})</span>
+                          <span className="truncate">اتأكدنا من حساب جوجل ({user?.email})</span>
                         </div>
 
                         <div
@@ -695,7 +1078,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                           ) : (
                             <Loader2 className="w-4 h-4 animate-spin text-[#1B5EA8] shrink-0" />
                           )}
-                          <span>بنجيب بيانات الكنيسة والسنوات الدراسية...</span>
+                          <span>بنطابق الحساب مع قايمة الخدام المصرح لهم...</span>
                         </div>
 
                         <div
@@ -715,7 +1098,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                           ) : (
                             <Users className="w-4 h-4 shrink-0" />
                           )}
-                          <span>بنراجع سجلات الحضور وقوايم الشباب...</span>
+                          <span>بنفحص حالة القفل ومفتاح التحكم السري...</span>
                         </div>
 
                         <div
@@ -735,7 +1118,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                           ) : (
                             <Lock className="w-4 h-4 shrink-0" />
                           )}
-                          <span>بنجهز خطوة رمز التحقق للأمان</span>
+                          <span>بنجهز خطوة التحقق الأمني</span>
                         </div>
                       </div>
 
@@ -754,7 +1137,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                 </div>
               )}
 
-              {/* STAGE D: Step 2 — Verification / Passcode Form */}
+              {/* STAGE D: Step 2 — Control Key + Passcode Form */}
               {activeStage === 'step-passcode' && church && (
                 <form
                   key={`step-passcode-${shakeKey}`}
@@ -787,79 +1170,139 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                     </div>
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
                       <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                      <span>متأكد</span>
+                      <span>حساب مصرح</span>
                     </span>
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-2 gap-2">
-                      <label
-                        htmlFor="servant-passcode"
-                        className="text-xs font-semibold text-slate-700 dark:text-slate-200"
-                      >
-                        رمز التحقق / باسورد الدخول
-                      </label>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {church.meetingName}
-                      </span>
-                    </div>
-
-                    <div className="relative">
-                      <KeyRound className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="servant-passcode"
-                        type={showPasscode ? 'text' : 'password'}
-                        dir="ltr"
-                        value={passcode}
-                        onChange={(e) => {
-                          setPasscode(e.target.value);
-                          if (error) setError('');
-                        }}
-                        autoFocus
-                        autoComplete="current-password"
-                        placeholder="••••"
-                        className="w-full pr-10 pl-11 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-center text-base tracking-[0.35em] focus:outline-none focus:ring-2 focus:ring-[#1B5EA8] focus:border-[#1B5EA8] font-mono-tabular transition-shadow"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPasscode((prev) => !prev)}
-                        aria-label={showPasscode ? 'اخفي الرمز' : 'وريني الرمز'}
-                        className="btn-lift absolute left-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer transition-colors"
-                      >
-                        <span key={showPasscode ? 'eye-off' : 'eye'} className="anim-pop-in inline-flex">
-                          {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                      <div className="flex items-center gap-1.5" aria-hidden="true">
-                        {[0, 1, 2, 3].map((slot) => {
-                          const filled = passcode.length > slot;
-                          return (
-                            <span
-                              key={`${slot}-${filled}`}
-                              className={`h-2 rounded-full transition-all duration-200 ${
-                                filled
-                                  ? 'anim-pop-in w-5 bg-[#1B5EA8] dark:bg-sky-400'
-                                  : 'w-2 bg-slate-200 dark:bg-slate-700'
-                              }`}
-                            />
-                          );
-                        })}
-                        {passcode.length > 4 && (
-                          <span className="anim-pop-in font-mono-tabular font-semibold text-[#1B5EA8] dark:text-sky-400">
-                            +{passcode.length - 4}
+                  {/* Secret Control Key / Protected Link Check */}
+                  {needsControlKey && (
+                    <div>
+                      {controlKeyVerifiedByLink ? (
+                        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2 text-xs text-emerald-800 dark:text-emerald-300">
+                          <span className="flex items-center gap-2 font-semibold">
+                            <Link2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>تم التحقق من اللينك السري للتحكم ✓</span>
                           </span>
-                        )}
-                      </div>
-                      <span>
-                        {passcode.length === 0
-                          ? 'اكتب الرمز للمتابعة'
-                          : `${passcode.length} حروف/أرقام مكتوبة`}
-                      </span>
+                          <span className="text-[11px] font-mono-tabular opacity-80">محمي</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="control-key-input"
+                              className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#1B5EA8] dark:text-sky-400" />
+                              <span>مفتاح التحكم السري *</span>
+                            </label>
+                            <span className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                              أو افتح من اللينك السري
+                            </span>
+                          </div>
+                          <div className="relative">
+                            <Link2 className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              id="control-key-input"
+                              type={showControlKey ? 'text' : 'password'}
+                              dir="ltr"
+                              value={controlKeyInput}
+                              onChange={(e) => {
+                                setControlKeyInput(e.target.value);
+                                if (error) setError('');
+                              }}
+                              placeholder="MLK-XXXX-XXXX-XXXX"
+                              className="w-full pr-10 pl-11 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-center text-sm tracking-wider focus:outline-none focus:ring-2 focus:ring-[#1B5EA8] font-mono-tabular uppercase"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowControlKey((prev) => !prev)}
+                              aria-label={showControlKey ? 'اخفي المفتاح' : 'وريني المفتاح'}
+                              className="btn-lift absolute left-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                              {showControlKey ? (
+                                <EyeOff className="w-4 h-4" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  )}
+
+                  {/* Passcode Input */}
+                  {needsPasscode && (
+                    <div>
+                      <div className="flex items-center justify-between mb-2 gap-2">
+                        <label
+                          htmlFor="servant-passcode"
+                          className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                        >
+                          رمز التحقق / باسورد الدخول
+                        </label>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {church.meetingName}
+                        </span>
+                      </div>
+
+                      <div className="relative">
+                        <KeyRound className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          id="servant-passcode"
+                          type={showPasscode ? 'text' : 'password'}
+                          dir="ltr"
+                          value={passcode}
+                          onChange={(e) => {
+                            setPasscode(e.target.value);
+                            if (error) setError('');
+                          }}
+                          autoFocus={!needsControlKey || controlKeyVerifiedByLink}
+                          autoComplete="current-password"
+                          placeholder="••••"
+                          className="w-full pr-10 pl-11 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-center text-base tracking-[0.35em] focus:outline-none focus:ring-2 focus:ring-[#1B5EA8] focus:border-[#1B5EA8] font-mono-tabular transition-shadow"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPasscode((prev) => !prev)}
+                          aria-label={showPasscode ? 'اخفي الرمز' : 'وريني الرمز'}
+                          className="btn-lift absolute left-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                        >
+                          <span key={showPasscode ? 'eye-off' : 'eye'} className="anim-pop-in inline-flex">
+                            {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center gap-1.5" aria-hidden="true">
+                          {[0, 1, 2, 3].map((slot) => {
+                            const filled = passcode.length > slot;
+                            return (
+                              <span
+                                key={`${slot}-${filled}`}
+                                className={`h-2 rounded-full transition-all duration-200 ${
+                                  filled
+                                    ? 'anim-pop-in w-5 bg-[#1B5EA8] dark:bg-sky-400'
+                                    : 'w-2 bg-slate-200 dark:bg-slate-700'
+                                }`}
+                              />
+                            );
+                          })}
+                          {passcode.length > 4 && (
+                            <span className="anim-pop-in font-mono-tabular font-semibold text-[#1B5EA8] dark:text-sky-400">
+                              +{passcode.length - 4}
+                            </span>
+                          )}
+                        </div>
+                        <span>
+                          {passcode.length === 0
+                            ? 'اكتب الرمز السري للمتابعة'
+                            : `${passcode.length} حروف/أرقام مكتوبة`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {error && (
                     <div className="anim-enter-up p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
@@ -869,13 +1312,18 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
 
                   <button
                     type="submit"
-                    disabled={verifying}
-                    className="btn-lift group relative overflow-hidden w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#1B5EA8] text-white text-sm font-semibold hover:bg-[#164E8D] transition-all disabled:opacity-75 cursor-pointer whitespace-nowrap min-h-[48px] shadow-xs"
+                    disabled={verifying || cooldownLeft > 0}
+                    className="btn-lift group relative overflow-hidden w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#1B5EA8] text-white text-sm font-semibold hover:bg-[#164E8D] transition-all disabled:opacity-65 cursor-pointer whitespace-nowrap min-h-[48px] shadow-xs"
                   >
-                    {verifying ? (
+                    {cooldownLeft > 0 ? (
+                      <>
+                        <Clock className="w-4 h-4" />
+                        <span className="font-mono-tabular">استنى {cooldownLeft} ثانية للأمان</span>
+                      </>
+                    ) : verifying ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>بنتأكد من الرمز...</span>
+                        <span>بنتأكد من الأمان...</span>
                       </>
                     ) : (
                       <>
@@ -886,13 +1334,8 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
                   </button>
 
                   <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-                    <span>
-                      الرمز المبدئي لأول مرة:{' '}
-                      <strong className="font-mono-tabular text-slate-800 dark:text-slate-200">
-                        {DEFAULT_PASSCODE}
-                      </strong>
-                    </span>
-                    <span>تقدر تغيره من الإعدادات</span>
+                    <span>لو نسيت الرمز أو المفتاح، اسأل أمين الخدمة</span>
+                    <span>حماية مزدوجة</span>
                   </div>
                 </form>
               )}
@@ -912,7 +1355,7 @@ export const ServantLoginGate: React.FC<ServantLoginGateProps> = ({
 
                   <div className="space-y-1">
                     <h3 className="font-display text-base font-bold text-[#081C38] dark:text-slate-100">
-                      الرمز مظبوط! بنفتح لوحة الخدام...
+                      التحقق مظبوط! بنفتح لوحة الخدام...
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {church?.meetingName} · {church?.churchName}

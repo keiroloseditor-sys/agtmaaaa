@@ -39,7 +39,7 @@ import { DeveloperSignature } from './components/DeveloperSignature';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MemberProfilePage } from './components/MemberProfilePage';
 import { MembersView } from './components/MembersView';
-import { ServantLoginGate } from './components/ServantLoginGate';
+import { GateAccessDeniedInfo, ServantLoginGate } from './components/ServantLoginGate';
 import { SettingsView } from './components/SettingsView';
 import { VisitationView } from './components/VisitationView';
 import { WeeklyAndAreaBoard } from './components/WeeklyAndAreaBoard';
@@ -53,13 +53,16 @@ import {
 } from './lib/utils';
 import {
   addVisitation,
+  BOOTSTRAPPED_ADMIN_EMAIL,
   findOrCreateChurchForUser,
+  InviteRejectedError,
   seedStarterChurchData,
   subscribeToAttendance,
   subscribeToChurch,
   subscribeToMembers,
   subscribeToSessions,
   subscribeToVisitations,
+  UnauthorizedServantError,
 } from './services/churchService';
 import {
   AppView,
@@ -220,6 +223,45 @@ function MainApp() {
     }
   });
 
+  const [requestedInviteId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('invite');
+    } catch {
+      return null;
+    }
+  });
+
+  const [initialControlKey] = useState<string>(() => {
+    try {
+      let key = '';
+      const hash = window.location.hash || '';
+      if (hash.startsWith('#')) {
+        const hashParams = new URLSearchParams(hash.slice(1));
+        key = hashParams.get('ck') || '';
+        if (key) {
+          hashParams.delete('ck');
+          const nextHash = hashParams.toString();
+          const nextUrl = `${window.location.pathname}${window.location.search}${nextHash ? `#${nextHash}` : ''}`;
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
+      if (!key) {
+        const searchParams = new URLSearchParams(window.location.search);
+        key = searchParams.get('ck') || '';
+        if (key) {
+          searchParams.delete('ck');
+          const nextSearch = searchParams.toString();
+          const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
+      return key.trim().toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+
+  const [accessDenied, setAccessDenied] = useState<GateAccessDeniedInfo | null>(null);
   const [unlocked, setUnlocked] = useState(false);
   const [currentView, setCurrentView] = useState<AppView>('dashboard');
   const [selectedProfileMemberId, setSelectedProfileMemberId] = useState<string | null>(null);
@@ -290,6 +332,8 @@ function MainApp() {
       setAuthReady(true);
       if (!firebaseUser) {
         setChurch(null);
+        setChurchLoadError(null);
+        setAccessDenied(null);
         setMembers([]);
         setSessions([]);
         setAttendance([]);
@@ -306,54 +350,198 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    if (!user || postGoogleHoldSeconds <= 0 || churchLoadError) return;
+    if (!user || postGoogleHoldSeconds <= 0 || churchLoadError || accessDenied) return;
     const timer = window.setInterval(() => {
       setPostGoogleHoldSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [user, postGoogleHoldSeconds, churchLoadError]);
+  }, [user, postGoogleHoldSeconds, churchLoadError, accessDenied]);
 
   useEffect(() => {
     if (!user) {
       setChurchLoadError(null);
+      setAccessDenied(null);
       return;
     }
     let active = true;
     setChurchLoadError(null);
+    setAccessDenied(null);
 
-    findOrCreateChurchForUser(user, requestedChurchId)
+    findOrCreateChurchForUser(user, requestedChurchId, requestedInviteId)
       .then((loadedChurch) => {
         if (!active) return;
+        const email = (user.email || '').trim().toLowerCase();
+        const isCurrentOwner =
+          loadedChurch.ownerId === user.uid || email === BOOTSTRAPPED_ADMIN_EMAIL;
+
+        if (loadedChurch.lockdownMode && !isCurrentOwner) {
+          sessionStorage.removeItem(`church_unlocked_${loadedChurch.id}`);
+          sessionStorage.removeItem(`church_epoch_${loadedChurch.id}`);
+          setChurch(null);
+          setUnlocked(false);
+          setPostGoogleHoldSeconds(0);
+          setAccessDenied({
+            kind: 'lockdown',
+            message: 'أمين الخدمة فعّل وضع القفل المؤقت على البوابة. تواصل معاه لفتح الدخول.',
+            churchId: loadedChurch.id,
+          });
+          return;
+        }
+
         setChurch(loadedChurch);
         setChurchLoadError(null);
-        if (!loadedChurch.requirePasscode) {
+        setAccessDenied(null);
+
+        const needsGateVerification =
+          Boolean(loadedChurch.requirePasscode) ||
+          Boolean(loadedChurch.requireControlKey && loadedChurch.controlKeyHash);
+
+        if (!needsGateVerification) {
+          sessionStorage.setItem(
+            `church_epoch_${loadedChurch.id}`,
+            String(loadedChurch.securityEpoch || 1)
+          );
           setUnlocked(true);
         } else {
           const sessionKey = `church_unlocked_${loadedChurch.id}`;
-          if (sessionStorage.getItem(sessionKey) === 'true') {
+          const epochKey = `church_epoch_${loadedChurch.id}`;
+          const expectedEpoch = String(loadedChurch.securityEpoch || 1);
+          if (
+            sessionStorage.getItem(sessionKey) === 'true' &&
+            sessionStorage.getItem(epochKey) === expectedEpoch
+          ) {
             setUnlocked(true);
+          } else {
+            sessionStorage.removeItem(sessionKey);
+            sessionStorage.removeItem(epochKey);
+            setUnlocked(false);
           }
         }
       })
       .catch((err) => {
         console.error('Failed to load church:', err);
         if (!active) return;
+        setPostGoogleHoldSeconds(0);
+        if (err instanceof UnauthorizedServantError) {
+          setChurch(null);
+          setUnlocked(false);
+          setAccessDenied({
+            kind: 'unauthorized',
+            message:
+              'حساب جوجل ده مش متسجل في قائمة خدام البوابة. اطلب من أمين الخدمة يضيف إيميلك أو يبعتلك رابط دعوة محمي، أو ابعت طلب انضمام من تحت.',
+            churchId: err.churchId,
+          });
+          return;
+        }
+        if (err instanceof InviteRejectedError) {
+          setChurch(null);
+          setUnlocked(false);
+          setAccessDenied({
+            kind: 'invite_rejected',
+            message: err.message,
+            churchId: err.churchId,
+          });
+          return;
+        }
         setChurchLoadError('حصلت مشكلة في الاتصال بقاعدة البيانات. اتأكد من النت واضغط "حاول تاني".');
       });
 
     return () => {
       active = false;
     };
-  }, [user, churchRetryKey, requestedChurchId]);
+  }, [user, churchRetryKey, requestedChurchId, requestedInviteId]);
 
   useEffect(() => {
     if (!user || !church || !unlocked) return;
 
-    const unsubChurch = subscribeToChurch(church.id, setChurch);
-    const unsubMembers = subscribeToMembers(church, user, setMembers);
-    const unsubSessions = subscribeToSessions(church, user, setSessions);
-    const unsubAttendance = subscribeToAttendance(church, user, setAttendance);
-    const unsubVisitations = subscribeToVisitations(church, user, setVisitations);
+    const revokeActiveSession = (denied?: GateAccessDeniedInfo) => {
+      sessionStorage.removeItem(`church_unlocked_${church.id}`);
+      sessionStorage.removeItem(`church_epoch_${church.id}`);
+      setUnlocked(false);
+      if (denied) {
+        setChurch(null);
+        setMembers([]);
+        setSessions([]);
+        setAttendance([]);
+        setVisitations([]);
+        setAccessDenied(denied);
+      }
+    };
+
+    const unsubChurch = subscribeToChurch(
+      church.id,
+      (nextChurch) => {
+        const email = (user.email || '').trim().toLowerCase();
+        const isCurrentOwner =
+          nextChurch.ownerId === user.uid || email === BOOTSTRAPPED_ADMIN_EMAIL;
+        const isStillServant =
+          isCurrentOwner ||
+          (Array.isArray(nextChurch.servantEmails) &&
+            nextChurch.servantEmails.includes(email));
+
+        if (nextChurch.lockdownMode && !isCurrentOwner) {
+          revokeActiveSession({
+            kind: 'lockdown',
+            message: 'أمين الخدمة فعّل وضع القفل المؤقت على البوابة. تم إغلاق الجلسة فوراً.',
+            churchId: nextChurch.id,
+          });
+          return;
+        }
+
+        if (!isStillServant) {
+          revokeActiveSession({
+            kind: 'unauthorized',
+            message: 'تم إيقاف صلاحية دخول هذا الحساب للوحة التحكم من قِبل أمين الخدمة.',
+            churchId: nextChurch.id,
+          });
+          return;
+        }
+
+        const expectedEpoch = String(nextChurch.securityEpoch || 1);
+        const storedEpoch = sessionStorage.getItem(`church_epoch_${nextChurch.id}`);
+        const needsGate =
+          Boolean(nextChurch.requirePasscode) ||
+          Boolean(nextChurch.requireControlKey && nextChurch.controlKeyHash);
+
+        if (needsGate && storedEpoch && storedEpoch !== expectedEpoch) {
+          sessionStorage.removeItem(`church_unlocked_${nextChurch.id}`);
+          sessionStorage.removeItem(`church_epoch_${nextChurch.id}`);
+          setChurch(nextChurch);
+          setUnlocked(false);
+          showToast({
+            kind: 'error',
+            title: 'تم قفل الجلسة أمنياً',
+            subtitle: 'أمين الخدمة جدد مفاتيح الأمان — أعد التحقق للمتابعة',
+          });
+          return;
+        }
+
+        if (storedEpoch !== expectedEpoch) {
+          sessionStorage.setItem(`church_epoch_${nextChurch.id}`, expectedEpoch);
+        }
+        setChurch(nextChurch);
+      },
+      () => {
+        revokeActiveSession({
+          kind: 'unauthorized',
+          message: 'انتهت صلاحية الوصول لهذه البوابة أو تم تفعيل القفل المؤقت.',
+          churchId: church.id,
+        });
+      }
+    );
+
+    const onDenied = () => {
+      revokeActiveSession({
+        kind: 'unauthorized',
+        message: 'انتهت صلاحية الوصول لبيانات الخدمة.',
+        churchId: church.id,
+      });
+    };
+
+    const unsubMembers = subscribeToMembers(church, user, setMembers, onDenied);
+    const unsubSessions = subscribeToSessions(church, user, setSessions, onDenied);
+    const unsubAttendance = subscribeToAttendance(church, user, setAttendance, onDenied);
+    const unsubVisitations = subscribeToVisitations(church, user, setVisitations, onDenied);
 
     return () => {
       unsubChurch();
@@ -362,10 +550,13 @@ function MainApp() {
       unsubAttendance();
       unsubVisitations();
     };
-  }, [user, church?.id, unlocked]);
+  }, [user, church?.id, unlocked, showToast]);
 
   useEffect(() => {
-    if (!unlocked || !church || !church.requirePasscode || church.autoLockMinutes <= 0) {
+    const hasGate =
+      Boolean(church?.requirePasscode) ||
+      Boolean(church?.requireControlKey && church?.controlKeyHash);
+    if (!unlocked || !church || !hasGate || church.autoLockMinutes <= 0) {
       return;
     }
     let timerId: number;
@@ -373,6 +564,7 @@ function MainApp() {
       window.clearTimeout(timerId);
       timerId = window.setTimeout(() => {
         sessionStorage.removeItem(`church_unlocked_${church.id}`);
+        sessionStorage.removeItem(`church_epoch_${church.id}`);
         setUnlocked(false);
       }, church.autoLockMinutes * 60 * 1000);
     };
@@ -454,7 +646,9 @@ function MainApp() {
       await new Promise((r) => setTimeout(r, 420));
       if (church) {
         sessionStorage.removeItem(`church_unlocked_${church.id}`);
+        sessionStorage.removeItem(`church_epoch_${church.id}`);
       }
+      setAccessDenied(null);
       await signOut(auth);
       showToast({
         kind: 'success',
@@ -469,6 +663,10 @@ function MainApp() {
   const handleUnlock = useCallback(() => {
     if (church) {
       sessionStorage.setItem(`church_unlocked_${church.id}`, 'true');
+      sessionStorage.setItem(
+        `church_epoch_${church.id}`,
+        String(church.securityEpoch || 1)
+      );
     }
     setUnlocked(true);
     showToast({
@@ -485,6 +683,7 @@ function MainApp() {
     window.setTimeout(() => {
       if (church) {
         sessionStorage.removeItem(`church_unlocked_${church.id}`);
+        sessionStorage.removeItem(`church_epoch_${church.id}`);
       }
       setUnlocked(false);
       setLockingOverlay(false);
@@ -717,6 +916,9 @@ function MainApp() {
         unauthorizedDomainHost={unauthorizedDomainHost}
         authSettingsUrl={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
         churchLoadError={churchLoadError}
+        accessDenied={accessDenied}
+        hasInviteParam={Boolean(requestedInviteId)}
+        initialControlKey={initialControlKey}
         postGoogleHoldSeconds={postGoogleHoldSeconds}
         postGoogleTotalSeconds={postGoogleTotalSeconds}
         onRetryLoadChurch={() => setChurchRetryKey((k) => k + 1)}

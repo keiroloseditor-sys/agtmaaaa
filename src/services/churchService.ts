@@ -1,5 +1,6 @@
 import { User } from 'firebase/auth';
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -19,9 +20,11 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { getTodayIso, sha256Hex } from '../lib/utils';
 import {
+  AccessRequest,
   AttendanceRecord,
   AttendanceStatus,
   Church,
+  ChurchInvite,
   MeetingSession,
   VisitationLog,
   YouthMember,
@@ -34,11 +37,56 @@ export const DEFAULT_CHURCH_NAME = 'كنيسة الملاك روفائيل';
 export const DEFAULT_MEETING_DAY = 'الخميس';
 export const DEFAULT_GROUPS = ['جامعيين', 'خريجين'];
 
-function isPreAuthorizedServant(email: string): boolean {
-  const normalized = email.trim().toLowerCase();
+export class UnauthorizedServantError extends Error {
+  email: string;
+  churchId: string | null;
+
+  constructor(email: string, churchId: string | null) {
+    super('غير مصرح لهذا الحساب بالدخول للوحة التحكم.');
+    this.name = 'UnauthorizedServantError';
+    this.email = email;
+    this.churchId = churchId;
+  }
+}
+
+export class InviteRejectedError extends Error {
+  churchId: string;
+
+  constructor(message: string, churchId: string) {
+    super(message);
+    this.name = 'InviteRejectedError';
+    this.churchId = churchId;
+  }
+}
+
+export function generateSecretControlKey(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  let raw = '';
+  for (let i = 0; i < bytes.length; i++) {
+    raw += alphabet[bytes[i] % alphabet.length];
+  }
+  return `MLK-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+export function generateInviteId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `inv_${hex.slice(0, 24)}`;
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   return (
-    normalized === BOOTSTRAPPED_ADMIN_EMAIL ||
-    (PREAUTHORIZED_SERVANT_EMAILS as readonly string[]).includes(normalized)
+    code === 'permission-denied' ||
+    code.endsWith('/permission-denied') ||
+    msg.includes('missing or insufficient permissions')
   );
 }
 
@@ -55,7 +103,7 @@ const LEGACY_DEFAULT_GROUPS = [
   'خريجين وعاملين',
 ];
 
-async function normalizeChurchDefaults(church: Church, currentUserEmail?: string): Promise<Church> {
+async function normalizeChurchDefaults(church: Church): Promise<Church> {
   const needsNameMigration = LEGACY_DEFAULT_CHURCH_NAMES.has(church.churchName);
   const needsDayMigration = church.meetingDay === 'الجمعة';
   const hasRemovedMixedGroup =
@@ -66,16 +114,7 @@ async function normalizeChurchDefaults(church: Church, currentUserEmail?: string
       church.groups.length === LEGACY_DEFAULT_GROUPS.length &&
       LEGACY_DEFAULT_GROUPS.every((g) => church.groups.includes(g)));
 
-  const normalizedEmail = (currentUserEmail || '').trim().toLowerCase();
-  const canManageServants =
-    normalizedEmail === BOOTSTRAPPED_ADMIN_EMAIL ||
-    normalizedEmail === church.ownerEmail.trim().toLowerCase();
-  const missingServants = canManageServants
-    ? PREAUTHORIZED_SERVANT_EMAILS.filter((e) => !church.servantEmails.includes(e))
-    : [];
-  const needsServantSync = missingServants.length > 0 && church.servantEmails.length < 20;
-
-  if (!needsNameMigration && !needsDayMigration && !needsGroupsMigration && !needsServantSync) {
+  if (!needsNameMigration && !needsDayMigration && !needsGroupsMigration) {
     return church;
   }
 
@@ -103,13 +142,6 @@ async function normalizeChurchDefaults(church: Church, currentUserEmail?: string
     patch.groups = migratedGroups;
     nextChurch.groups = migratedGroups;
   }
-  if (needsServantSync) {
-    const mergedServants = Array.from(
-      new Set([...church.servantEmails, ...missingServants])
-    ).slice(0, 20);
-    patch.servantEmails = mergedServants;
-    nextChurch.servantEmails = mergedServants;
-  }
 
   try {
     await updateDoc(doc(db, 'churches', church.id), patch);
@@ -119,23 +151,9 @@ async function normalizeChurchDefaults(church: Church, currentUserEmail?: string
   return nextChurch;
 }
 
-function buildScopedQuery(
-  path: string,
-  user: User,
-  church: Church
-) {
+function buildScopedQuery(path: string, church: Church) {
   const colRef = collection(db, path);
-  const email = (user.email || '').trim().toLowerCase();
-  if (user.uid === church.ownerId) {
-    return query(colRef, where('ownerId', '==', church.ownerId));
-  }
-  if (isPreAuthorizedServant(email)) {
-    return colRef;
-  }
-  if (church.servantEmails.includes(email)) {
-    return query(colRef, where('servantEmails', 'array-contains', email));
-  }
-  return query(colRef, where('servantEmails', 'array-contains', email));
+  return query(colRef, where('ownerId', '==', church.ownerId));
 }
 
 function isTransientOfflineError(error: unknown): boolean {
@@ -182,32 +200,126 @@ async function getDocsVerified(
   });
 }
 
-export async function findOrCreateChurchForUser(
+async function redeemChurchInvite(
   user: User,
-  requestedChurchId?: string | null
+  churchId: string,
+  inviteId: string
 ): Promise<Church> {
   const email = (user.email || '').trim().toLowerCase();
+  const inviteRef = doc(db, 'churches', churchId, 'invites', inviteId);
+  let inviteSnap;
+  try {
+    inviteSnap = await withTransientRetry(() => getDoc(inviteRef));
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      throw new InviteRejectedError(
+        'رابط الدعوة ده موقوف أو منتهي الصلاحية أو مقفول على إيميل تاني غير إيميلك.',
+        churchId
+      );
+    }
+    throw err;
+  }
 
-  if (requestedChurchId && /^[a-zA-Z0-9_\-]+$/.test(requestedChurchId)) {
-    const path = `churches/${requestedChurchId}`;
+  if (!inviteSnap.exists()) {
+    throw new InviteRejectedError('رابط الدعوة ده غير موجود أو اتلغى من أمين الخدمة.', churchId);
+  }
+
+  const inviteData = inviteSnap.data() as Omit<ChurchInvite, 'id'>;
+  if (!inviteData.active) {
+    throw new InviteRejectedError('أمين الخدمة وقّف رابط الدعوة ده.', churchId);
+  }
+  if (inviteData.usedCount >= inviteData.maxUses) {
+    throw new InviteRejectedError('رابط الدعوة ده خلص عدد مرات الاستخدام المسموح به.', churchId);
+  }
+  if (inviteData.expiresAtMs > 0 && Date.now() >= inviteData.expiresAtMs) {
+    throw new InviteRejectedError('انتهت مدة صلاحية رابط الدعوة ده.', churchId);
+  }
+  if (inviteData.allowedEmail && inviteData.allowedEmail.toLowerCase() !== email) {
+    throw new InviteRejectedError(
+      `رابط الدعوة ده مخصص فقط للإيميل (${inviteData.allowedEmail}).`,
+      churchId
+    );
+  }
+
+  const churchRef = doc(db, 'churches', churchId);
+  const batch = writeBatch(db);
+  batch.update(inviteRef, {
+    usedCount: inviteData.usedCount + 1,
+    lastClaimedBy: user.uid,
+    lastClaimedEmail: email,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(churchRef, {
+    servantEmails: arrayUnion(email),
+    lastInviteId: inviteId,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      throw new InviteRejectedError(
+        'تعذر تفعيل رابط الدعوة: ممكن تكون البوابة مقفولة مؤقتاً أو الرابط انتهت صلاحيته أو قايمة الخدام اكتملت.',
+        churchId
+      );
+    }
+    throw err;
+  }
+
+  const churchSnap = await withTransientRetry(() => getDoc(churchRef));
+  if (!churchSnap.exists()) {
+    throw new InviteRejectedError('تعذر تحميل بيانات الكنيسة بعد تفعيل الدعوة.', churchId);
+  }
+  return normalizeChurchDefaults({
+    id: churchSnap.id,
+    ...(churchSnap.data() as Omit<Church, 'id'>),
+  });
+}
+
+export async function findOrCreateChurchForUser(
+  user: User,
+  requestedChurchId?: string | null,
+  requestedInviteId?: string | null
+): Promise<Church> {
+  const email = (user.email || '').trim().toLowerCase();
+  const isAdmin = email === BOOTSTRAPPED_ADMIN_EMAIL;
+  const validRequestedChurch =
+    requestedChurchId && /^[a-zA-Z0-9_\-]+$/.test(requestedChurchId)
+      ? requestedChurchId
+      : null;
+  const validInviteId =
+    requestedInviteId && /^[a-zA-Z0-9_\-]+$/.test(requestedInviteId)
+      ? requestedInviteId
+      : null;
+
+  if (validRequestedChurch) {
     try {
       const snap = await withTransientRetry(() =>
-        getDoc(doc(db, 'churches', requestedChurchId))
+        getDoc(doc(db, 'churches', validRequestedChurch))
       );
       if (snap.exists()) {
-        return normalizeChurchDefaults(
-          {
-            id: snap.id,
-            ...(snap.data() as Omit<Church, 'id'>),
-          },
-          email
-        );
+        return normalizeChurchDefaults({
+          id: snap.id,
+          ...(snap.data() as Omit<Church, 'id'>),
+        });
       }
     } catch (err) {
-      // If user is not authorized for requestedChurchId, fall back to their own church
-      console.warn('Requested church not accessible, checking user churches:', err);
+      if (!isPermissionDeniedError(err)) {
+        throw err;
+      }
+      // Not yet authorized directly on this church; try redeeming invite if present
+      if (validInviteId) {
+        return redeemChurchInvite(user, validRequestedChurch, validInviteId);
+      }
+      if (!isAdmin) {
+        throw new UnauthorizedServantError(email, validRequestedChurch);
+      }
     }
-    void path;
+
+    if (validInviteId) {
+      return redeemChurchInvite(user, validRequestedChurch, validInviteId);
+    }
   }
 
   try {
@@ -218,34 +330,39 @@ export async function findOrCreateChurchForUser(
     const snap = await getDocsVerified(q);
     if (!snap.empty) {
       const first = snap.docs[0];
-      return normalizeChurchDefaults(
-        {
-          id: first.id,
-          ...(first.data() as Omit<Church, 'id'>),
-        },
-        email
-      );
+      return normalizeChurchDefaults({
+        id: first.id,
+        ...(first.data() as Omit<Church, 'id'>),
+      });
     }
 
-    if (isPreAuthorizedServant(email)) {
-      const sharedQ = query(
+    if (isAdmin) {
+      const adminQ = query(
         collection(db, 'churches'),
         where('ownerEmail', '==', BOOTSTRAPPED_ADMIN_EMAIL)
       );
-      const sharedSnap = await getDocsVerified(sharedQ);
-      if (!sharedSnap.empty) {
-        const mainChurch = sharedSnap.docs[0];
-        return normalizeChurchDefaults(
-          {
-            id: mainChurch.id,
-            ...(mainChurch.data() as Omit<Church, 'id'>),
-          },
-          email
-        );
+      const adminSnap = await getDocsVerified(adminQ);
+      if (!adminSnap.empty) {
+        const mainChurch = adminSnap.docs[0];
+        return normalizeChurchDefaults({
+          id: mainChurch.id,
+          ...(mainChurch.data() as Omit<Church, 'id'>),
+        });
       }
     }
   } catch (error) {
+    if (error instanceof UnauthorizedServantError || error instanceof InviteRejectedError) {
+      throw error;
+    }
+    if (isPermissionDeniedError(error) && !isAdmin) {
+      throw new UnauthorizedServantError(email, validRequestedChurch);
+    }
     handleFirestoreError(error, OperationType.LIST, 'churches');
+  }
+
+  // Strict Closed Gate: ONLY the Bootstrapped Admin may create the initial church workspace
+  if (!isAdmin) {
+    throw new UnauthorizedServantError(email, validRequestedChurch);
   }
 
   const newChurchId = `church_${user.uid.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 24)}`;
@@ -269,6 +386,11 @@ export async function findOrCreateChurchForUser(
     servantEmails: initialServants,
     whatsappTemplate:
       'سلام ونعمة يا {name}، افتقدناك جداً في {meeting}! بنصليلك دايماً ومستنيينك الأسبوع الجاي.',
+    requireControlKey: false,
+    controlKeyHash: '',
+    lockdownMode: false,
+    securityEpoch: 1,
+    lastInviteId: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -287,7 +409,8 @@ export async function findOrCreateChurchForUser(
 
 export function subscribeToChurch(
   churchId: string,
-  onData: (church: Church) => void
+  onData: (church: Church) => void,
+  onPermissionDenied?: () => void
 ) {
   const path = `churches/${churchId}`;
   return onSnapshot(
@@ -297,17 +420,24 @@ export function subscribeToChurch(
         onData({ id: snapshot.id, ...(snapshot.data() as Omit<Church, 'id'>) });
       }
     },
-    (error) => handleFirestoreError(error, OperationType.GET, path)
+    (error) => {
+      if (isPermissionDeniedError(error) && onPermissionDenied) {
+        onPermissionDenied();
+        return;
+      }
+      handleFirestoreError(error, OperationType.GET, path);
+    }
   );
 }
 
 export function subscribeToMembers(
   church: Church,
-  user: User,
-  onData: (members: YouthMember[]) => void
+  _user: User,
+  onData: (members: YouthMember[]) => void,
+  onPermissionDenied?: () => void
 ) {
   const path = `churches/${church.id}/members`;
-  const q = buildScopedQuery(path, user, church);
+  const q = buildScopedQuery(path, church);
   return onSnapshot(
     q,
     (snapshot) => {
@@ -318,17 +448,24 @@ export function subscribeToMembers(
       list.sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path)
+    (error) => {
+      if (isPermissionDeniedError(error) && onPermissionDenied) {
+        onPermissionDenied();
+        return;
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   );
 }
 
 export function subscribeToSessions(
   church: Church,
-  user: User,
-  onData: (sessions: MeetingSession[]) => void
+  _user: User,
+  onData: (sessions: MeetingSession[]) => void,
+  onPermissionDenied?: () => void
 ) {
   const path = `churches/${church.id}/sessions`;
-  const q = buildScopedQuery(path, user, church);
+  const q = buildScopedQuery(path, church);
   return onSnapshot(
     q,
     (snapshot) => {
@@ -339,17 +476,24 @@ export function subscribeToSessions(
       list.sort((a, b) => b.date.localeCompare(a.date));
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path)
+    (error) => {
+      if (isPermissionDeniedError(error) && onPermissionDenied) {
+        onPermissionDenied();
+        return;
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   );
 }
 
 export function subscribeToAttendance(
   church: Church,
-  user: User,
-  onData: (records: AttendanceRecord[]) => void
+  _user: User,
+  onData: (records: AttendanceRecord[]) => void,
+  onPermissionDenied?: () => void
 ) {
   const path = `churches/${church.id}/attendance`;
-  const q = buildScopedQuery(path, user, church);
+  const q = buildScopedQuery(path, church);
   return onSnapshot(
     q,
     (snapshot) => {
@@ -359,17 +503,24 @@ export function subscribeToAttendance(
       }));
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path)
+    (error) => {
+      if (isPermissionDeniedError(error) && onPermissionDenied) {
+        onPermissionDenied();
+        return;
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   );
 }
 
 export function subscribeToVisitations(
   church: Church,
-  user: User,
-  onData: (logs: VisitationLog[]) => void
+  _user: User,
+  onData: (logs: VisitationLog[]) => void,
+  onPermissionDenied?: () => void
 ) {
   const path = `churches/${church.id}/visitations`;
-  const q = buildScopedQuery(path, user, church);
+  const q = buildScopedQuery(path, church);
   return onSnapshot(
     q,
     (snapshot) => {
@@ -380,8 +531,218 @@ export function subscribeToVisitations(
       list.sort((a, b) => b.visitDate.localeCompare(a.visitDate));
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path)
+    (error) => {
+      if (isPermissionDeniedError(error) && onPermissionDenied) {
+        onPermissionDenied();
+        return;
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
   );
+}
+
+export function subscribeToChurchInvites(
+  church: Church,
+  onData: (invites: ChurchInvite[]) => void
+) {
+  const path = `churches/${church.id}/invites`;
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<ChurchInvite, 'id'>),
+      }));
+      list.sort((a, b) => Number(b.active) - Number(a.active));
+      onData(list);
+    },
+    (error) => {
+      if (!isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    }
+  );
+}
+
+export async function createChurchInvite(
+  church: Church,
+  user: User,
+  payload: {
+    label: string;
+    allowedEmail: string;
+    maxUses: number;
+    ttlHours: number;
+  }
+): Promise<string> {
+  const inviteId = generateInviteId();
+  const path = `churches/${church.id}/invites/${inviteId}`;
+  const expiresAtMs =
+    payload.ttlHours > 0 ? Date.now() + payload.ttlHours * 60 * 60 * 1000 : 0;
+  try {
+    await setDoc(doc(db, 'churches', church.id, 'invites', inviteId), {
+      ownerId: church.ownerId,
+      label: payload.label.trim().slice(0, 100) || 'دعوة خادم',
+      allowedEmail: payload.allowedEmail.trim().toLowerCase().slice(0, 160),
+      maxUses: Math.min(100, Math.max(1, Math.round(payload.maxUses))),
+      usedCount: 0,
+      active: true,
+      expiresAtMs,
+      lastClaimedBy: '',
+      lastClaimedEmail: '',
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return inviteId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleChurchInviteActive(
+  church: Church,
+  inviteId: string,
+  active: boolean
+): Promise<void> {
+  const path = `churches/${church.id}/invites/${inviteId}`;
+  try {
+    await updateDoc(doc(db, 'churches', church.id, 'invites', inviteId), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteChurchInvite(
+  church: Church,
+  inviteId: string
+): Promise<void> {
+  const path = `churches/${church.id}/invites/${inviteId}`;
+  try {
+    await deleteDoc(doc(db, 'churches', church.id, 'invites', inviteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToAccessRequests(
+  church: Church,
+  onData: (requests: AccessRequest[]) => void
+) {
+  const path = `churches/${church.id}/accessRequests`;
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AccessRequest, 'id'>),
+      }));
+      list.sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (a.status !== 'pending' && b.status === 'pending') return 1;
+        return a.requesterName.localeCompare(b.requesterName, 'ar');
+      });
+      onData(list);
+    },
+    (error) => {
+      if (!isPermissionDeniedError(error)) {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    }
+  );
+}
+
+export async function getMyAccessRequest(
+  churchId: string,
+  uid: string
+): Promise<AccessRequest | null> {
+  try {
+    const snap = await getDoc(doc(db, 'churches', churchId, 'accessRequests', uid));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...(snap.data() as Omit<AccessRequest, 'id'>) };
+  } catch {
+    return null;
+  }
+}
+
+export async function submitAccessRequest(
+  churchId: string,
+  user: User,
+  note: string
+): Promise<AccessRequest> {
+  const email = (user.email || '').trim().toLowerCase();
+  const displayName = (user.displayName || email.split('@')[0] || 'خادم').trim().slice(0, 100);
+  const reqRef = doc(db, 'churches', churchId, 'accessRequests', user.uid);
+  await setDoc(reqRef, {
+    requesterUid: user.uid,
+    requesterEmail: email.slice(0, 160),
+    requesterName: displayName,
+    note: note.trim().slice(0, 300),
+    status: 'pending',
+    reviewedBy: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  const snap = await getDoc(reqRef);
+  return { id: snap.id, ...(snap.data() as Omit<AccessRequest, 'id'>) };
+}
+
+export async function approveAccessRequest(
+  church: Church,
+  user: User,
+  req: AccessRequest
+): Promise<void> {
+  const email = req.requesterEmail.trim().toLowerCase();
+  const nextEmails = church.servantEmails.includes(email)
+    ? church.servantEmails
+    : [...church.servantEmails, email].slice(0, 20);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'churches', church.id), {
+    servantEmails: nextEmails,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'churches', church.id, 'accessRequests', req.id), {
+    status: 'approved',
+    reviewedBy: user.uid,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `churches/${church.id}/accessRequests/${req.id}`);
+  }
+}
+
+export async function rejectAccessRequest(
+  church: Church,
+  user: User,
+  requestId: string
+): Promise<void> {
+  const path = `churches/${church.id}/accessRequests/${requestId}`;
+  try {
+    await updateDoc(doc(db, 'churches', church.id, 'accessRequests', requestId), {
+      status: 'rejected',
+      reviewedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAccessRequest(
+  churchId: string,
+  requestId: string
+): Promise<void> {
+  const path = `churches/${churchId}/accessRequests/${requestId}`;
+  try {
+    await deleteDoc(doc(db, 'churches', churchId, 'accessRequests', requestId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export async function addMember(
@@ -658,12 +1019,17 @@ export async function updateChurchSettings(
       | 'groups'
       | 'servantEmails'
       | 'whatsappTemplate'
+      | 'requireControlKey'
+      | 'controlKeyHash'
+      | 'lockdownMode'
+      | 'securityEpoch'
     >
   >
 ): Promise<void> {
   const path = `churches/${church.id}`;
   const isOwner =
-    church.ownerId === user.uid || user.email === BOOTSTRAPPED_ADMIN_EMAIL;
+    church.ownerId === user.uid ||
+    (user.email || '').trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
 
   const cleanUpdates: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
@@ -682,6 +1048,10 @@ export async function updateChurchSettings(
     if (updates.requirePasscode !== undefined) cleanUpdates.requirePasscode = updates.requirePasscode;
     if (updates.autoLockMinutes !== undefined) cleanUpdates.autoLockMinutes = updates.autoLockMinutes;
     if (updates.servantEmails !== undefined) cleanUpdates.servantEmails = updates.servantEmails.slice(0, 20);
+    if (updates.requireControlKey !== undefined) cleanUpdates.requireControlKey = updates.requireControlKey;
+    if (updates.controlKeyHash !== undefined) cleanUpdates.controlKeyHash = updates.controlKeyHash;
+    if (updates.lockdownMode !== undefined) cleanUpdates.lockdownMode = updates.lockdownMode;
+    if (updates.securityEpoch !== undefined) cleanUpdates.securityEpoch = updates.securityEpoch;
   }
 
   try {
@@ -691,7 +1061,7 @@ export async function updateChurchSettings(
       const nextEmails = updates.servantEmails.slice(0, 20);
       const subcollections = ['members', 'sessions', 'attendance', 'visitations'] as const;
       for (const sub of subcollections) {
-        const subSnap = await getDocs(buildScopedQuery(`churches/${church.id}/${sub}`, user, church));
+        const subSnap = await getDocs(buildScopedQuery(`churches/${church.id}/${sub}`, church));
         const docs = subSnap.docs;
         for (let i = 0; i < docs.length; i += 350) {
           const batch = writeBatch(db);
@@ -708,6 +1078,17 @@ export async function updateChurchSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function forceLockAllDevices(
+  church: Church,
+  user: User
+): Promise<number> {
+  const nextEpoch = (church.securityEpoch || 1) + 1;
+  await updateChurchSettings(church, user, {
+    securityEpoch: nextEpoch,
+  });
+  return nextEpoch;
 }
 
 export async function seedStarterChurchData(
@@ -1031,4 +1412,3 @@ export async function seedStarterChurchData(
     handleFirestoreError(error, OperationType.WRITE, `churches/${church.id}`);
   }
 }
-

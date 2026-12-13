@@ -3,6 +3,7 @@ export type AttendanceStatus = 'present' | 'absent' | 'excused';
 export type SessionStatus = 'open' | 'closed';
 export type VisitationType = 'call' | 'visit' | 'whatsapp' | 'prayer';
 export type VisitationOutcome = 'reached' | 'no_answer' | 'needs_followup' | 'resolved';
+export type AccessRequestStatus = 'pending' | 'approved' | 'rejected';
 export type AppView =
   | 'dashboard'
   | 'attendance'
@@ -26,6 +27,39 @@ export interface Church {
   groups: string[];
   servantEmails: string[];
   whatsappTemplate: string;
+  requireControlKey?: boolean;
+  controlKeyHash?: string;
+  lockdownMode?: boolean;
+  securityEpoch?: number;
+  lastInviteId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ChurchInvite {
+  id: string;
+  ownerId: string;
+  label: string;
+  allowedEmail: string;
+  maxUses: number;
+  usedCount: number;
+  active: boolean;
+  expiresAtMs: number;
+  lastClaimedBy: string;
+  lastClaimedEmail: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AccessRequest {
+  id: string;
+  requesterUid: string;
+  requesterEmail: string;
+  requesterName: string;
+  note: string;
+  status: AccessRequestStatus;
+  reviewedBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -118,4 +152,3 @@ export interface SessionAnalytics {
   femalePresent: number;
   rate: number;
 }
-

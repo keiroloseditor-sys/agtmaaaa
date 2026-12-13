@@ -2,7 +2,7 @@
   "entities": {
     "Church": {
       "title": "Church",
-      "description": "Church ministry workspace configuration, servant access list, and hashed passcode.",
+      "description": "Church ministry workspace configuration, servant access list, hashed passcode, and advanced access control settings.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -64,6 +64,28 @@
           "type": "string",
           "maxLength": 500
         },
+        "requireControlKey": {
+          "type": "boolean",
+          "description": "When true, requires the secret control link or control key in addition to Google sign-in and passcode."
+        },
+        "controlKeyHash": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "SHA-256 hex digest of the active control key, or empty string when unset."
+        },
+        "lockdownMode": {
+          "type": "boolean",
+          "description": "Emergency gate lock pausing all non-owner servants."
+        },
+        "securityEpoch": {
+          "type": "number",
+          "description": "Monotonic counter incremented when forcing re-authentication across all devices."
+        },
+        "lastInviteId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Most recently redeemed invite ID used for atomic batch verification."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -87,6 +109,130 @@
         "groups",
         "servantEmails",
         "whatsappTemplate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChurchInvite": {
+      "title": "ChurchInvite",
+      "description": "Admin-controlled revocable invite link with optional email lock, max uses, and expiration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "allowedEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "maxUses": {
+          "type": "number"
+        },
+        "usedCount": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "lastClaimedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastClaimedEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "label",
+        "allowedEmail",
+        "maxUses",
+        "usedCount",
+        "active",
+        "expiresAtMs",
+        "lastClaimedBy",
+        "lastClaimedEmail",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Access approval request submitted by a signed-in servant awaiting lead servant approval.",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requesterUid",
+        "requesterEmail",
+        "requesterName",
+        "note",
+        "status",
+        "reviewedBy",
         "createdAt",
         "updatedAt"
       ]
@@ -411,7 +557,15 @@
   "firestore": {
     "/churches/{churchId}": {
       "schema": { "$ref": "#/entities/Church" },
-      "description": "Church workspace configuration and servant access control."
+      "description": "Church workspace configuration, servant access control, control key hash, and lockdown state."
+    },
+    "/churches/{churchId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/ChurchInvite" },
+      "description": "Revocable, usage-limited, optionally email-locked invite links for onboarding servants."
+    },
+    "/churches/{churchId}/accessRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Pending and reviewed servant access requests requiring owner approval."
     },
     "/churches/{churchId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/Member" },

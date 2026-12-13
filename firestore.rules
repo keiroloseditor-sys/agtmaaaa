@@ -31,14 +31,6 @@ service cloud.firestore {
       return isEmailVerified() && request.auth.token.email == 'keiroloseditor@gmail.com';
     }
 
-    function isPreAuthorizedCoServant() {
-      return isEmailVerified() && request.auth.token.email in [
-        'keiroloseditor@gmail.com',
-        'minaadlyadly123@gmail.com',
-        'minaadlyadly123@gimal.com'
-      ];
-    }
-
     function isValidEmailList(arr) {
       return arr is list && arr.size() >= 1 && arr.size() <= 20 && arr[0] is string && arr[0].size() >= 3 && arr[0].size() <= 160;
     }
@@ -51,8 +43,7 @@ service cloud.firestore {
       return isEmailVerified() && (
         data.ownerId == request.auth.uid ||
         request.auth.token.email in data.servantEmails ||
-        isBootstrappedAdmin() ||
-        isPreAuthorizedCoServant()
+        isBootstrappedAdmin()
       );
     }
 
@@ -69,6 +60,11 @@ service cloud.firestore {
       return isEmailVerified() &&
         exists(/databases/$(database)/documents/churches/$(churchId)) &&
         (getChurch(churchId).data.ownerId == request.auth.uid || isBootstrappedAdmin());
+    }
+
+    function isChurchNotLockedDown(churchId) {
+      let churchData = getChurch(churchId).data;
+      return !('lockdownMode' in churchData) || churchData.lockdownMode == false || isParentChurchOwner(churchId);
     }
 
     function isSessionOpen(churchId, sessionId) {
@@ -88,7 +84,8 @@ service cloud.firestore {
           'ownerId', 'ownerEmail', 'churchName', 'meetingName', 'meetingDay',
           'leadServantName', 'passcodeHash', 'requirePasscode', 'autoLockMinutes',
           'absenceAlertThreshold', 'groups', 'servantEmails', 'whatsappTemplate',
-          'createdAt', 'updatedAt'
+          'requireControlKey', 'controlKeyHash', 'lockdownMode', 'securityEpoch',
+          'lastInviteId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160 &&
@@ -103,6 +100,55 @@ service cloud.firestore {
         isValidGroupsList(data.groups) &&
         isValidEmailList(data.servantEmails) &&
         data.whatsappTemplate is string && data.whatsappTemplate.size() <= 500 &&
+        (!('requireControlKey' in data) || data.requireControlKey is bool) &&
+        (!('controlKeyHash' in data) || (data.controlKeyHash is string && (data.controlKeyHash == '' || (data.controlKeyHash.size() == 64 && data.controlKeyHash.matches('^[a-f0-9]{64}$'))))) &&
+        (!('lockdownMode' in data) || data.lockdownMode is bool) &&
+        (!('securityEpoch' in data) || (data.securityEpoch is number && data.securityEpoch >= 1 && data.securityEpoch <= 1000000)) &&
+        (!('lastInviteId' in data) || (data.lastInviteId is string && data.lastInviteId.size() <= 128 && (data.lastInviteId == '' || isValidId(data.lastInviteId)))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll([
+          'ownerId', 'label', 'allowedEmail', 'maxUses', 'usedCount',
+          'active', 'expiresAtMs', 'lastClaimedBy', 'lastClaimedEmail',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'label', 'allowedEmail', 'maxUses', 'usedCount',
+          'active', 'expiresAtMs', 'lastClaimedBy', 'lastClaimedEmail',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 100 &&
+        data.allowedEmail is string && data.allowedEmail.size() <= 160 &&
+        data.maxUses is number && data.maxUses >= 1 && data.maxUses <= 100 &&
+        data.usedCount is number && data.usedCount >= 0 && data.usedCount <= 100 &&
+        data.active is bool &&
+        data.expiresAtMs is number && data.expiresAtMs >= 0 &&
+        data.lastClaimedBy is string && data.lastClaimedBy.size() <= 128 &&
+        data.lastClaimedEmail is string && data.lastClaimedEmail.size() <= 160 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll([
+          'requesterUid', 'requesterEmail', 'requesterName', 'note',
+          'status', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requesterUid', 'requesterEmail', 'requesterName', 'note',
+          'status', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.requesterUid) &&
+        data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 160 &&
+        data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 100 &&
+        data.note is string && data.note.size() <= 300 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.reviewedBy is string && data.reviewedBy.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -211,11 +257,11 @@ service cloud.firestore {
       allow list: if isEmailVerified() && (
         existing().ownerId == request.auth.uid ||
         request.auth.token.email in existing().servantEmails ||
-        isBootstrappedAdmin() ||
-        isPreAuthorizedCoServant()
+        isBootstrappedAdmin()
       );
+      // Strict Closed Gate: only the bootstrapped admin can create a church workspace
       allow create: if isValidId(churchId) &&
-        isEmailVerified() &&
+        isBootstrappedAdmin() &&
         isValidChurch(incoming()) &&
         incoming().ownerId == request.auth.uid &&
         incoming().ownerEmail == request.auth.token.email &&
@@ -236,14 +282,41 @@ service cloud.firestore {
               'churchName', 'meetingName', 'meetingDay', 'leadServantName',
               'passcodeHash', 'requirePasscode', 'autoLockMinutes',
               'absenceAlertThreshold', 'groups', 'servantEmails',
-              'whatsappTemplate', 'updatedAt'
+              'whatsappTemplate', 'requireControlKey', 'controlKeyHash',
+              'lockdownMode', 'securityEpoch', 'updatedAt'
             ])
           ) ||
           (
-            (request.auth.token.email in existing().servantEmails || isPreAuthorizedCoServant()) &&
+            request.auth.token.email in existing().servantEmails &&
+            (!('lockdownMode' in existing()) || existing().lockdownMode == false) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'churchName', 'meetingName', 'meetingDay', 'leadServantName',
               'absenceAlertThreshold', 'groups', 'whatsappTemplate', 'updatedAt'
+            ])
+          ) ||
+          (
+            !(request.auth.token.email in existing().servantEmails) &&
+            (!('lockdownMode' in existing()) || existing().lockdownMode == false) &&
+            request.auth.token.email in incoming().servantEmails &&
+            incoming().servantEmails.size() == existing().servantEmails.size() + 1 &&
+            incoming().servantEmails.hasAll(existing().servantEmails) &&
+            'lastInviteId' in incoming() &&
+            isValidId(incoming().lastInviteId) &&
+            exists(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)) &&
+            get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.active == true &&
+            get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.usedCount < get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.maxUses &&
+            (
+              get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.expiresAtMs == 0 ||
+              request.time.toMillis() < get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.expiresAtMs
+            ) &&
+            (
+              get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.allowedEmail == '' ||
+              get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.allowedEmail == request.auth.token.email
+            ) &&
+            getAfter(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.usedCount == get(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.usedCount + 1 &&
+            getAfter(/databases/$(database)/documents/churches/$(churchId)/invites/$(incoming().lastInviteId)).data.lastClaimedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'servantEmails', 'lastInviteId', 'updatedAt'
             ])
           )
         );
@@ -251,14 +324,105 @@ service cloud.firestore {
         isEmailVerified() &&
         (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
 
+      match /invites/{inviteId} {
+        allow get: if isValidId(churchId) &&
+          isValidId(inviteId) &&
+          isEmailVerified() &&
+          (
+            isParentChurchOwner(churchId) ||
+            (
+              existing().active == true &&
+              existing().usedCount < existing().maxUses &&
+              (existing().expiresAtMs == 0 || request.time.toMillis() < existing().expiresAtMs) &&
+              (existing().allowedEmail == '' || existing().allowedEmail == request.auth.token.email)
+            )
+          );
+        allow list: if isEmailVerified() && isParentChurchOwner(churchId);
+        allow create: if isValidId(churchId) &&
+          isValidId(inviteId) &&
+          isEmailVerified() &&
+          isValidInvite(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().usedCount == 0 &&
+          incoming().lastClaimedBy == '' &&
+          incoming().lastClaimedEmail == '' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentChurchOwner(churchId) &&
+          incoming().ownerId == getChurch(churchId).data.ownerId;
+        allow update: if isValidId(churchId) &&
+          isValidId(inviteId) &&
+          isEmailVerified() &&
+          isValidInvite(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              isParentChurchOwner(churchId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'label', 'allowedEmail', 'maxUses', 'active', 'expiresAtMs', 'updatedAt'
+              ])
+            ) ||
+            (
+              existing().active == true &&
+              existing().usedCount < existing().maxUses &&
+              (existing().expiresAtMs == 0 || request.time.toMillis() < existing().expiresAtMs) &&
+              (existing().allowedEmail == '' || existing().allowedEmail == request.auth.token.email) &&
+              incoming().usedCount == existing().usedCount + 1 &&
+              incoming().lastClaimedBy == request.auth.uid &&
+              incoming().lastClaimedEmail == request.auth.token.email &&
+              getAfter(/databases/$(database)/documents/churches/$(churchId)).data.lastInviteId == inviteId &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'usedCount', 'lastClaimedBy', 'lastClaimedEmail', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(churchId) &&
+          isValidId(inviteId) &&
+          isParentChurchOwner(churchId);
+      }
+
+      match /accessRequests/{requestId} {
+        allow get: if isValidId(churchId) &&
+          isValidId(requestId) &&
+          isEmailVerified() &&
+          (isParentChurchOwner(churchId) || requestId == request.auth.uid);
+        allow list: if isEmailVerified() && isParentChurchOwner(churchId);
+        allow create: if isValidId(churchId) &&
+          isValidId(requestId) &&
+          isEmailVerified() &&
+          requestId == request.auth.uid &&
+          isValidAccessRequest(incoming()) &&
+          incoming().requesterUid == request.auth.uid &&
+          incoming().requesterEmail == request.auth.token.email &&
+          incoming().status == 'pending' &&
+          incoming().reviewedBy == '' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/churches/$(churchId));
+        allow update: if isValidId(churchId) &&
+          isValidId(requestId) &&
+          isEmailVerified() &&
+          isValidAccessRequest(incoming()) &&
+          incoming().requesterUid == existing().requesterUid &&
+          incoming().requesterEmail == existing().requesterEmail &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isParentChurchOwner(churchId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'reviewedBy', 'updatedAt'
+          ]);
+        allow delete: if isValidId(churchId) &&
+          isValidId(requestId) &&
+          isEmailVerified() &&
+          (isParentChurchOwner(churchId) || requestId == request.auth.uid);
+      }
+
       match /members/{memberId} {
-        allow get: if isValidId(churchId) && isValidId(memberId) && isParentChurchServant(churchId);
-        allow list: if isEmailVerified() && (
-          existing().ownerId == request.auth.uid ||
-          request.auth.token.email in existing().servantEmails ||
-          isBootstrappedAdmin() ||
-          isPreAuthorizedCoServant()
-        );
+        allow get: if isValidId(churchId) && isValidId(memberId) && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId);
+        allow list: if isEmailVerified() && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId) && existing().ownerId == getChurch(churchId).data.ownerId;
         allow create: if isValidId(churchId) &&
           isValidId(memberId) &&
           isEmailVerified() &&
@@ -266,6 +430,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           incoming().ownerId == getChurch(churchId).data.ownerId;
         allow update: if isValidId(churchId) &&
           isValidId(memberId) &&
@@ -275,6 +440,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           (
             (
               isParentChurchOwner(churchId) &&
@@ -294,17 +460,13 @@ service cloud.firestore {
           );
         allow delete: if isValidId(churchId) &&
           isValidId(memberId) &&
-          isParentChurchServant(churchId);
+          isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId);
       }
 
       match /sessions/{sessionId} {
-        allow get: if isValidId(churchId) && isValidId(sessionId) && isParentChurchServant(churchId);
-        allow list: if isEmailVerified() && (
-          existing().ownerId == request.auth.uid ||
-          request.auth.token.email in existing().servantEmails ||
-          isBootstrappedAdmin() ||
-          isPreAuthorizedCoServant()
-        );
+        allow get: if isValidId(churchId) && isValidId(sessionId) && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId);
+        allow list: if isEmailVerified() && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId) && existing().ownerId == getChurch(churchId).data.ownerId;
         allow create: if isValidId(churchId) &&
           isValidId(sessionId) &&
           isEmailVerified() &&
@@ -313,6 +475,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           incoming().ownerId == getChurch(churchId).data.ownerId;
         allow update: if isValidId(churchId) &&
           isValidId(sessionId) &&
@@ -323,6 +486,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           (
             (
               isParentChurchOwner(churchId) &&
@@ -344,13 +508,8 @@ service cloud.firestore {
       }
 
       match /attendance/{recordId} {
-        allow get: if isValidId(churchId) && isValidId(recordId) && isParentChurchServant(churchId);
-        allow list: if isEmailVerified() && (
-          existing().ownerId == request.auth.uid ||
-          request.auth.token.email in existing().servantEmails ||
-          isBootstrappedAdmin() ||
-          isPreAuthorizedCoServant()
-        );
+        allow get: if isValidId(churchId) && isValidId(recordId) && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId);
+        allow list: if isEmailVerified() && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId) && existing().ownerId == getChurch(churchId).data.ownerId;
         allow create: if isValidId(churchId) &&
           isValidId(recordId) &&
           isEmailVerified() &&
@@ -359,6 +518,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           incoming().ownerId == getChurch(churchId).data.ownerId &&
           exists(/databases/$(database)/documents/churches/$(churchId)/sessions/$(incoming().sessionId)) &&
           exists(/databases/$(database)/documents/churches/$(churchId)/members/$(incoming().memberId));
@@ -372,6 +532,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           (
             (
               isParentChurchOwner(churchId) &&
@@ -391,17 +552,13 @@ service cloud.firestore {
           );
         allow delete: if isValidId(churchId) &&
           isValidId(recordId) &&
-          isParentChurchServant(churchId);
+          isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId);
       }
 
       match /visitations/{visitId} {
-        allow get: if isValidId(churchId) && isValidId(visitId) && isParentChurchServant(churchId);
-        allow list: if isEmailVerified() && (
-          existing().ownerId == request.auth.uid ||
-          request.auth.token.email in existing().servantEmails ||
-          isBootstrappedAdmin() ||
-          isPreAuthorizedCoServant()
-        );
+        allow get: if isValidId(churchId) && isValidId(visitId) && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId);
+        allow list: if isEmailVerified() && isParentChurchServant(churchId) && isChurchNotLockedDown(churchId) && existing().ownerId == getChurch(churchId).data.ownerId;
         allow create: if isValidId(churchId) &&
           isValidId(visitId) &&
           isEmailVerified() &&
@@ -410,6 +567,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           incoming().ownerId == getChurch(churchId).data.ownerId &&
           exists(/databases/$(database)/documents/churches/$(churchId)/members/$(incoming().memberId));
         allow update: if isValidId(churchId) &&
@@ -422,6 +580,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId) &&
           (
             (
               isParentChurchOwner(churchId) &&
@@ -439,7 +598,8 @@ service cloud.firestore {
           );
         allow delete: if isValidId(churchId) &&
           isValidId(visitId) &&
-          isParentChurchServant(churchId);
+          isParentChurchServant(churchId) &&
+          isChurchNotLockedDown(churchId);
       }
     }
   }

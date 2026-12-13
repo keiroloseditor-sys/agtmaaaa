@@ -1,28 +1,50 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Check,
+  Clock,
   Copy,
   Download,
   KeyRound,
+  Link2,
   Lock,
+  PauseCircle,
+  PlayCircle,
   Plus,
   PlusSquare,
+  RefreshCw,
   Save,
   Share2,
+  ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Trash2,
+  UserCheck,
+  UserX,
   Users,
 } from 'lucide-react';
 import { useActionToast } from './ActionToast';
 import { sha256Hex } from '../lib/utils';
 import {
+  approveAccessRequest,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  createChurchInvite,
+  deleteAccessRequest,
+  deleteChurchInvite,
+  forceLockAllDevices,
+  generateSecretControlKey,
+  rejectAccessRequest,
+  subscribeToAccessRequests,
+  subscribeToChurchInvites,
+  toggleChurchInviteActive,
   updateChurchSettings,
 } from '../services/churchService';
 import {
+  AccessRequest,
   AttendanceRecord,
   Church,
+  ChurchInvite,
   MeetingSession,
   VisitationLog,
   YouthMember,
@@ -38,6 +60,11 @@ interface SettingsViewProps {
   onLockNow: () => void;
 }
 
+function getOwnerLocalKeyStorageName(churchId: string, keyHash?: string): string {
+  const prefix = (keyHash || '').slice(0, 10) || 'none';
+  return `owner_control_key_${churchId}_${prefix}`;
+}
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   church,
   user,
@@ -49,7 +76,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const { showToast } = useActionToast();
   const isOwner =
-    church.ownerId === user.uid || user.email === BOOTSTRAPPED_ADMIN_EMAIL;
+    church.ownerId === user.uid ||
+    (user.email || '').trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
 
   const [churchName, setChurchName] = useState(church.churchName);
   useEffect(() => {
@@ -81,24 +109,289 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
   const [savingSecurity, setSavingSecurity] = useState(false);
 
+  // Advanced Control Center states
+  const [rawOwnerControlKey, setRawOwnerControlKey] = useState<string>(() => {
+    try {
+      if (!church.controlKeyHash) return '';
+      return localStorage.getItem(getOwnerLocalKeyStorageName(church.id, church.controlKeyHash)) || '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    try {
+      if (!church.controlKeyHash) {
+        setRawOwnerControlKey('');
+        return;
+      }
+      const cached = localStorage.getItem(
+        getOwnerLocalKeyStorageName(church.id, church.controlKeyHash)
+      );
+      if (cached) setRawOwnerControlKey(cached);
+    } catch {
+      // Ignore storage error
+    }
+  }, [church.id, church.controlKeyHash]);
+
+  const [savingControlCenter, setSavingControlCenter] = useState(false);
+  const [forcingLogout, setForcingLogout] = useState(false);
+  const [copiedSecretLink, setCopiedSecretLink] = useState(false);
+  const [copiedSecretKey, setCopiedSecretKey] = useState(false);
+
+  // Controlled Invite Links
+  const [invites, setInvites] = useState<ChurchInvite[]>([]);
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteAllowedEmail, setInviteAllowedEmail] = useState('');
+  const [inviteMaxUses, setInviteMaxUses] = useState(1);
+  const [inviteTtlHours, setInviteTtlHours] = useState(24);
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+
+  // Access Requests
+  const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
+
   const [newServantEmail, setNewServantEmail] = useState('');
   const [savingServants, setSavingServants] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const shareUrl = `${window.location.origin}${window.location.pathname}?church=${church.id}`;
+  useEffect(() => {
+    if (!isOwner) return;
+    const unsubInvites = subscribeToChurchInvites(church, setInvites);
+    const unsubRequests = subscribeToAccessRequests(church, setAccessRequests);
+    return () => {
+      unsubInvites();
+      unsubRequests();
+    };
+  }, [church.id, isOwner]);
+
+  const pendingRequests = useMemo(
+    () => accessRequests.filter((r) => r.status === 'pending'),
+    [accessRequests]
+  );
+
+  const basePortalUrl = `${window.location.origin}${window.location.pathname}?church=${church.id}`;
+  const protectedControlUrl =
+    church.requireControlKey && rawOwnerControlKey
+      ? `${basePortalUrl}#ck=${encodeURIComponent(rawOwnerControlKey)}`
+      : basePortalUrl;
 
   const handleCopyShareLink = async () => {
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(basePortalUrl);
       setCopiedLink(true);
       showToast({
         kind: 'success',
         title: 'تم نسخ لينك اللوحة',
-        subtitle: 'ابعته للخدام عشان يدخلوا معاك',
+        subtitle: 'متاح للخدام المضافين بس',
       });
       setTimeout(() => setCopiedLink(false), 2500);
     } catch {
       // Fallback ignored
+    }
+  };
+
+  const handleGenerateOrRotateControlKey = async () => {
+    if (!isOwner || savingControlCenter) return;
+    setSavingControlCenter(true);
+    try {
+      const freshKey = generateSecretControlKey();
+      const keyHash = await sha256Hex(freshKey);
+      const nextEpoch = (church.securityEpoch || 1) + 1;
+      await updateChurchSettings(church, user, {
+        requireControlKey: true,
+        controlKeyHash: keyHash,
+        securityEpoch: nextEpoch,
+      });
+      try {
+        localStorage.setItem(getOwnerLocalKeyStorageName(church.id, keyHash), freshKey);
+      } catch {
+        // Ignore storage error
+      }
+      setRawOwnerControlKey(freshKey);
+      showToast({
+        kind: 'success',
+        title: 'تم توليد مفتاح التحكم السري وتفعيله',
+        subtitle: 'أي لينك قديم وقف فوراً — انسخ اللينك المحمي الجديد',
+      });
+    } finally {
+      setSavingControlCenter(false);
+    }
+  };
+
+  const handleToggleControlKeyRequirement = async () => {
+    if (!isOwner || savingControlCenter) return;
+    if (!church.requireControlKey && !church.controlKeyHash) {
+      await handleGenerateOrRotateControlKey();
+      return;
+    }
+    setSavingControlCenter(true);
+    try {
+      const next = !church.requireControlKey;
+      await updateChurchSettings(church, user, {
+        requireControlKey: next,
+        securityEpoch: (church.securityEpoch || 1) + 1,
+      });
+      showToast({
+        kind: 'success',
+        title: next
+          ? 'تم تفعيل القفل بمفتاح التحكم السري'
+          : 'تم إيقاف طلب مفتاح التحكم السري',
+      });
+    } finally {
+      setSavingControlCenter(false);
+    }
+  };
+
+  const handleToggleLockdown = async () => {
+    if (!isOwner || savingControlCenter) return;
+    setSavingControlCenter(true);
+    try {
+      const nextLockdown = !church.lockdownMode;
+      await updateChurchSettings(church, user, {
+        lockdownMode: nextLockdown,
+        securityEpoch: (church.securityEpoch || 1) + 1,
+      });
+      showToast({
+        kind: nextLockdown ? 'absent' : 'success',
+        title: nextLockdown
+          ? 'تم تفعيل وضع القفل الكامل'
+          : 'تم فتح البوابة للخدام تاني',
+        subtitle: nextLockdown
+          ? 'محدش غيرك يقدر يفتح اللوحة دلوقتي'
+          : 'الخدام المصرح لهم يقدروا يدخلوا دلوقتي',
+      });
+    } finally {
+      setSavingControlCenter(false);
+    }
+  };
+
+  const handleForceLogoutAll = async () => {
+    if (!isOwner || forcingLogout) return;
+    setForcingLogout(true);
+    try {
+      await forceLockAllDevices(church, user);
+      showToast({
+        kind: 'success',
+        title: 'تم طرد كل الجلسات المفتوحة',
+        subtitle: 'أي جهاز فاتح اللوحة اتقفل ولازم يتحقق من جديد',
+      });
+    } finally {
+      setForcingLogout(false);
+    }
+  };
+
+  const handleCopyProtectedUrl = async () => {
+    if (!rawOwnerControlKey) return;
+    try {
+      await navigator.clipboard.writeText(protectedControlUrl);
+      setCopiedSecretLink(true);
+      showToast({
+        kind: 'success',
+        title: 'تم نسخ اللينك السري المحمي',
+        subtitle: 'ابعته بس للخدام الموثوقين',
+      });
+      setTimeout(() => setCopiedSecretLink(false), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handleCopyRawKey = async () => {
+    if (!rawOwnerControlKey) return;
+    try {
+      await navigator.clipboard.writeText(rawOwnerControlKey);
+      setCopiedSecretKey(true);
+      showToast({
+        kind: 'success',
+        title: 'تم نسخ مفتاح التحكم السري',
+      });
+      setTimeout(() => setCopiedSecretKey(false), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwner || creatingInvite) return;
+    setCreatingInvite(true);
+    try {
+      const inviteId = await createChurchInvite(church, user, {
+        label: inviteLabel || 'دعوة خادم جديد',
+        allowedEmail: inviteAllowedEmail,
+        maxUses: inviteMaxUses,
+        ttlHours: inviteTtlHours,
+      });
+      const url = buildInviteUrl(inviteId);
+      try {
+        await navigator.clipboard.writeText(url);
+        setCopiedInviteId(inviteId);
+        setTimeout(() => setCopiedInviteId(null), 2500);
+      } catch {
+        // Ignore clipboard failure
+      }
+      showToast({
+        kind: 'success',
+        title: 'تم إنشاء رابط الدعوة المحمي ونسخه',
+        subtitle: inviteAllowedEmail ? `مقفول على: ${inviteAllowedEmail}` : `أقصى استخدام: ${inviteMaxUses}`,
+      });
+      setInviteLabel('');
+      setInviteAllowedEmail('');
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const buildInviteUrl = (inviteId: string) => {
+    const base = `${window.location.origin}${window.location.pathname}?church=${church.id}&invite=${inviteId}`;
+    if (church.requireControlKey && rawOwnerControlKey) {
+      return `${base}#ck=${encodeURIComponent(rawOwnerControlKey)}`;
+    }
+    return base;
+  };
+
+  const handleCopyInviteUrl = async (inviteId: string) => {
+    try {
+      await navigator.clipboard.writeText(buildInviteUrl(inviteId));
+      setCopiedInviteId(inviteId);
+      showToast({
+        kind: 'success',
+        title: 'تم نسخ رابط الدعوة',
+      });
+      setTimeout(() => setCopiedInviteId(null), 2500);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleApproveRequest = async (req: AccessRequest) => {
+    if (!isOwner || processingRequestId) return;
+    setProcessingRequestId(req.id);
+    try {
+      await approveAccessRequest(church, user, req);
+      showToast({
+        kind: 'add_male',
+        title: 'تمت الموافقة وإضافة الخادم',
+        subtitle: req.requesterEmail,
+      });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleRejectRequest = async (req: AccessRequest) => {
+    if (!isOwner || processingRequestId) return;
+    setProcessingRequestId(req.id);
+    try {
+      await rejectAccessRequest(church, user, req.id);
+      showToast({
+        kind: 'absent',
+        title: 'تم رفض طلب الدخول',
+        subtitle: req.requesterEmail,
+      });
+    } finally {
+      setProcessingRequestId(null);
     }
   };
 
@@ -192,6 +485,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       };
       if (newPasscode.trim()) {
         updates.passcodeHash = await sha256Hex(newPasscode.trim());
+        updates.securityEpoch = (church.securityEpoch || 1) + 1;
       }
       await updateChurchSettings(church, user, updates);
       setNewPasscode('');
@@ -237,10 +531,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await updateChurchSettings(church, user, {
         servantEmails: church.servantEmails.filter((e) => e !== email),
+        securityEpoch: (church.securityEpoch || 1) + 1,
       });
       showToast({
         kind: 'absent',
-        title: 'تم سحب صلاحية الخادم',
+        title: 'تم سحب صلاحية الخادم فوراً',
         subtitle: email,
       });
     } finally {
@@ -282,6 +577,454 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5 lg:space-y-6 max-w-5xl w-full">
+      {/* 1. ACCESS CONTROL FORTRESS (OWNER ONLY FULL CONTROLS) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 border-t-4 border-t-[#081C38] dark:border-t-sky-500 rounded-2xl p-4 sm:p-6 space-y-5 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base sm:text-lg font-bold text-[#081C38] dark:text-white flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#1B5EA8] dark:text-sky-400 shrink-0" />
+              <span>درع التحكم والأمان المتقدم</span>
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+              البوابة مقفولة تماماً على الخدام المصرح لهم بس. من هنا تتحكم في المفتاح السري واللينك المحمي ووضع القفل العام وطرد كل الأجهزة.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span
+              className={`text-xs font-bold px-3 py-1.5 rounded-xl border ${
+                church.lockdownMode
+                  ? 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-200 dark:border-red-900'
+                  : church.requireControlKey
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900'
+                  : 'bg-sky-50 dark:bg-sky-950/50 text-[#1B5EA8] dark:text-sky-300 border-sky-200 dark:border-sky-900'
+              }`}
+            >
+              {church.lockdownMode
+                ? 'وضع القفل الكامل شغال'
+                : church.requireControlKey
+                ? 'حماية ثلاثية (جوجل + مفتاح سري + باسورد)'
+                : 'بوابة مغلقة على الخدام المضافين'}
+            </span>
+          </div>
+        </div>
+
+        {isOwner ? (
+          <>
+            {/* Secret Control Key & Protected Link Box */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <Link2 className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400" />
+                    <span>مفتاح التحكم السري واللينك المحمي</span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    لما يتفعل، أي خادم حتى لو معاه إيميل جوجل مصرح وباسورد الدخول، مش هيدخل غير باللينك السري أو بكتابة المفتاح ده.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={savingControlCenter}
+                    onClick={() => void handleToggleControlKeyRequirement()}
+                    className={`btn-lift px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap ${
+                      church.requireControlKey
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'bg-[#081C38] text-white hover:bg-[#112F5A]'
+                    }`}
+                  >
+                    {church.requireControlKey ? 'مفعّل ✓ (اضغط للإيقاف)' : 'فعّل المفتاح السري دلوقتي'}
+                  </button>
+
+                  {church.requireControlKey && (
+                    <button
+                      type="button"
+                      disabled={savingControlCenter}
+                      onClick={() => void handleGenerateOrRotateControlKey()}
+                      className="btn-lift inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${savingControlCenter ? 'animate-spin' : ''}`} />
+                      <span>تغيير المفتاح (إلغاء القديم)</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {church.requireControlKey && (
+                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  {rawOwnerControlKey ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-600 dark:text-slate-400 font-medium">
+                          مفتاح التحكم الحالي:
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <code
+                            dir="ltr"
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-mono-tabular font-bold text-[#081C38] dark:text-sky-300 select-all"
+                          >
+                            {rawOwnerControlKey}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyRawKey()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            {copiedSecretKey ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                            <span>{copiedSecretKey ? 'اتنسخ' : 'نسخ'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <div
+                          dir="ltr"
+                          className="flex-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300 overflow-x-auto select-all"
+                        >
+                          {protectedControlUrl}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyProtectedUrl()}
+                          className="btn-lift inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B5EA8] text-white text-xs font-semibold hover:bg-[#164E8D] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {copiedSecretLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedSecretLink ? 'اتنسخ اللينك السري' : 'انسخ اللينك السري'}</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
+                      <span>
+                        المفتاح السري متفعل ومشفر، بس مفتاح النسخ مش محفوظ على المتصفح ده. اضغط &quot;تغيير المفتاح&quot; عشان تعمل مفتاح ولينك جديد وتنسخه.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateOrRotateControlKey()}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer shrink-0"
+                      >
+                        توليد مفتاح جديد
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Emergency Controls Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div
+                className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
+                  church.lockdownMode
+                    ? 'bg-red-50/70 dark:bg-red-950/30 border-red-200 dark:border-red-900'
+                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <ShieldAlert className={`w-4 h-4 ${church.lockdownMode ? 'text-red-600' : 'text-amber-600'}`} />
+                    <span>قفل البوابة مؤقتاً (وضع الطوارئ)</span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    يمنع أي خادم تاني أو رابط دعوة من الدخول أو التعديل مؤقتاً — أمين الخدمة بس اللي شغال.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingControlCenter}
+                  onClick={() => void handleToggleLockdown()}
+                  className={`btn-lift w-full py-2 px-4 rounded-xl text-xs font-bold cursor-pointer ${
+                    church.lockdownMode
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-amber-600 text-white hover:bg-amber-700'
+                  }`}
+                >
+                  {church.lockdownMode ? 'فك القفل العام وافتح البوابة' : 'اقفل البوابة على الكل مؤقتاً'}
+                </button>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600" />
+                    <span>طرد كل الأجهزة المتصلة فوراً</span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    لو شكيت إن حد فاتح اللوحة على جهاز تاني، اضغط هنا لقفل كل الجلسات فوراً (الجولة الأمنية: #{church.securityEpoch || 1}).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={forcingLogout}
+                  onClick={() => void handleForceLogoutAll()}
+                  className="btn-lift w-full py-2 px-4 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {forcingLogout ? 'جاري قفل الجلسات...' : 'اقفل كل الأجهزة المفتوحة دلوقتي'}
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+            إعدادات التحكم المتقدم ومفاتيح الأمان وروابط الدعوة متاحة فقط لأمين الخدمة صاحب اللوحة ({church.ownerEmail}).
+          </div>
+        )}
+      </div>
+
+      {/* 2. CONTROLLED INVITE LINKS + PENDING ACCESS REQUESTS (OWNER ONLY) */}
+      {isOwner && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+          {/* Controlled Invites */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-[#1B5EA8] dark:text-sky-400" />
+                <span>روابط دعوة مؤقتة ومقيّدة ({invites.length})</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                اعمل لينك دعوة لخادم معين بمرات استخدام محددة ومدة صلاحية، وتقدر توقفه في أي لحظة.
+              </p>
+            </div>
+
+            <form onSubmit={(e) => void handleCreateInvite(e)} className="space-y-2.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={inviteLabel}
+                  onChange={(e) => setInviteLabel(e.target.value)}
+                  placeholder="اسم الدعوة (مثلاً: دعوة أ. مينا)"
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="email"
+                  dir="ltr"
+                  maxLength={160}
+                  value={inviteAllowedEmail}
+                  onChange={(e) => setInviteAllowedEmail(e.target.value)}
+                  placeholder="قفل على إيميل (اختياري)"
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 font-mono-tabular"
+                />
+                <select
+                  value={inviteMaxUses}
+                  onChange={(e) => setInviteMaxUses(Number(e.target.value))}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  <option value={1}>استخدام مرة واحدة بس (الأكثر أماناً)</option>
+                  <option value={3}>3 مرات استخدام</option>
+                  <option value={5}>5 مرات استخدام</option>
+                  <option value={10}>10 مرات استخدام</option>
+                </select>
+                <select
+                  value={inviteTtlHours}
+                  onChange={(e) => setInviteTtlHours(Number(e.target.value))}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  <option value={1}>صالح لمدة ساعة واحدة</option>
+                  <option value={24}>صالح لمدة 24 ساعة</option>
+                  <option value={168}>صالح لمدة أسبوع</option>
+                  <option value={0}>صالح لحد ما توقفه بنفسك</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={creatingInvite}
+                className="btn-lift w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#081C38] dark:bg-[#1B5EA8] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{creatingInvite ? 'بننشئ اللينك...' : 'إنشاء ونسخ رابط دعوة محمي'}</span>
+              </button>
+            </form>
+
+            {invites.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">
+                لسه مفيش روابط دعوة منشأة.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl max-h-72 overflow-y-auto">
+                {invites.map((inv) => {
+                  const expired = inv.expiresAtMs > 0 && Date.now() >= inv.expiresAtMs;
+                  const exhausted = inv.usedCount >= inv.maxUses;
+                  const usable = inv.active && !expired && !exhausted;
+                  return (
+                    <div key={inv.id} className="p-3 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                            {inv.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5 tabular-nums">
+                            <span>
+                              الاستخدام: {inv.usedCount}/{inv.maxUses}
+                            </span>
+                            {inv.allowedEmail && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-tabular text-[#1B5EA8] dark:text-sky-400">
+                                  {inv.allowedEmail}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-bold shrink-0 ${
+                            usable
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {!inv.active
+                            ? 'موقوف'
+                            : exhausted
+                            ? 'مكتمل'
+                            : expired
+                            ? 'منتهي'
+                            : 'نشط'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyInviteUrl(inv.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          {copiedInviteId === inv.id ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedInviteId === inv.id ? 'اتنسخ' : 'نسخ اللينك'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleChurchInviteActive(church, inv.id, !inv.active)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          {inv.active ? (
+                            <>
+                              <PauseCircle className="w-3 h-3 text-amber-600" />
+                              <span>إيقاف</span>
+                            </>
+                          ) : (
+                            <>
+                              <PlayCircle className="w-3 h-3 text-emerald-600" />
+                              <span>تفعيل</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteChurchInvite(church, inv.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900 text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>حذف</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Pending Access Requests */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>طلبات الدخول تحت المراجعة ({pendingRequests.length})</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  أي حد يحاول يفتح لينك الكنيسة بحساب غير مصرح يقدر يبعتلك طلب، ومش بيدخل غير بعد موافقتك هنا.
+                </p>
+              </div>
+            </div>
+
+            {accessRequests.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                مفيش أي طلبات دخول دلوقتي.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl max-h-96 overflow-y-auto">
+                {accessRequests.map((req) => (
+                  <div key={req.id} className="p-3.5 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {req.requesterName}
+                        </div>
+                        <div className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {req.requesterEmail}
+                        </div>
+                        {req.note && (
+                          <div className="mt-1 text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg">
+                            &ldquo;{req.note}&rdquo;
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold shrink-0 ${
+                          req.status === 'pending'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : req.status === 'approved'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {req.status === 'pending'
+                          ? 'مستني موافقة'
+                          : req.status === 'approved'
+                          ? 'موافق عليه'
+                          : 'مرفوض'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {req.status === 'pending' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={processingRequestId === req.id}
+                            onClick={() => void handleApproveRequest(req)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 cursor-pointer"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>موافقة وإضافة</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={processingRequestId === req.id}
+                            onClick={() => void handleRejectRequest(req)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          >
+                            <UserX className="w-3.5 h-3.5" />
+                            <span>رفض</span>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void deleteAccessRequest(church.id, req.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-red-600 text-[11px] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>مسح</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Share Servant Dashboard Link */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 border-t-4 border-t-[#1B5EA8] rounded-2xl p-4 sm:p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
@@ -291,7 +1034,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>لينك لوحة الخدام</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              ابعت اللينك ده للخدام اللي معاك في الخدمة عشان يفتحوا نفس الداشبورد بباسورد الدخول.
+              اللينك ده مبيفتحش غير للخدام المضافين في القايمة تحت (أو بعد موافقتك لو بعتوا طلب).
             </p>
           </div>
           <button
@@ -309,7 +1052,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono-tabular text-xs text-slate-700 dark:text-slate-300 overflow-x-auto select-all">
-          {shareUrl}
+          {basePortalUrl}
         </div>
       </div>
 
@@ -603,7 +1346,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>الخدام اللي ليهم صلاحية يدخلوا ({church.servantEmails.length})</span>
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-          ضيف إيميل الجيميل بتاع الخدام اللي معاك عشان يقدروا يفتحوا نفس الداشبورد ويسجلوا الحضور معاك من اللينك.
+          ضيف إيميل الجيميل بتاع الخدام الموثوقين هنا — أو اسحب صلاحية أي خادم في ثانية عشان يطرد تلقائياً.
         </p>
 
         {isOwner && (
@@ -635,7 +1378,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
                 {email === church.ownerEmail && (
                   <span className="text-sky-700 dark:text-sky-400 font-semibold whitespace-nowrap">
-                    · أمين الخدمة (صاحب الحساب)
+                    · أمين الخدمة (المتحكم الرئيسي)
                   </span>
                 )}
               </div>
@@ -644,9 +1387,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   disabled={savingServants}
                   onClick={() => void handleRemoveServantEmail(email)}
-                  className="btn-lift text-red-600 dark:text-red-400 hover:text-red-700 cursor-pointer shrink-0 p-1"
+                  className="btn-lift inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:text-red-700 cursor-pointer shrink-0 p-1"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
+                  <span>سحب الصلاحية</span>
                 </button>
               )}
             </div>
